@@ -1,0 +1,50 @@
+cff-version: 1.2.0
+title: >-
+  mfdb: Bivariate Multitaper Frequency-Domain Bootstrap for Spectral Coherence
+message: "If you use this software, please cite it using the metadata in this file."
+type: software
+authors:
+  - given-names: Eric L.
+    family-names: Denovellis
+    email: eric.denovellis@ucsf.edu
+    orcid: "https://orcid.org/0000-0003-4606-087X"
+    affiliation: >-
+      Howard Hughes Medical Institute - University of California, San Francisco;
+      Departments of Physiology and Psychiatry, UCSF; Kavli Institute for
+      Fundamental Neuroscience, UCSF
+  - given-names: Emily P.
+    family-names: Stephen
+    email: estephen@bu.edu
+    orcid: "https://orcid.org/0000-0003-1978-9622"
+    affiliation: >-
+      Department of Mathematics and Statistics; Center for Systems
+      Neuroscience, Boston University
+repository-code: "https://github.com/edeno/mfdb"
+url: "https://github.com/edeno/mfdb"
+keywords:
+  - multitaper
+  - spectral analysis
+  - coherence
+  - bootstrap
+  - frequency-domain bootstrap
+  - signal processing
+  - neuroscience
+license: MIT
+version: 0.1.0
+references:
+  - type: article
+    authors:
+      - family-names: Kim
+        given-names: Seong-Eun
+      - family-names: Ba
+        given-names: Demba
+      - family-names: Brown
+        given-names: Emery N.
+    title: A Multitaper Frequency-Domain Bootstrap Method
+    journal: IEEE Signal Processing Letters
+    year: 2018
+    volume: 25
+    issue: 12
+    start: 1805
+    end: 1809
+    doi: "10.1109/lsp.2018.2876606"

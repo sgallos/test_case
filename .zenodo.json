@@ -1,0 +1,38 @@
+{
+  "title": "mfdb: Bivariate Multitaper Frequency-Domain Bootstrap for Spectral Coherence",
+  "description": "A Python implementation of the multitaper frequency-domain bootstrap for spectral coherence, extending Kim, Ba & Brown (2018) to the bivariate case. Pure NumPy with an optional JAX backend; companion code for a short methods paper.",
+  "creators": [
+    {
+      "name": "Denovellis, Eric L.",
+      "orcid": "0000-0003-4606-087X",
+      "affiliation": "Howard Hughes Medical Institute - University of California, San Francisco; Departments of Physiology and Psychiatry, UCSF; Kavli Institute for Fundamental Neuroscience, UCSF"
+    },
+    {
+      "name": "Stephen, Emily P.",
+      "orcid": "0000-0003-1978-9622",
+      "affiliation": "Department of Mathematics and Statistics, Boston University; Center for Systems Neuroscience, Boston University"
+    }
+  ],
+  "keywords": [
+    "multitaper",
+    "spectral analysis",
+    "coherence",
+    "bootstrap",
+    "frequency-domain bootstrap",
+    "signal processing",
+    "neuroscience",
+    "Python",
+    "JAX",
+    "NumPy"
+  ],
+  "license": "MIT",
+  "access_right": "open",
+  "upload_type": "software",
+  "related_identifiers": [
+    {
+      "identifier": "10.1109/lsp.2018.2876606",
+      "relation": "isDerivedFrom",
+      "scheme": "doi"
+    }
+  ]
+}
