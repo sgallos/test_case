@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.optimize import nnls
 
 from ._random_utils import as_generator as _as_generator
 
@@ -31,9 +32,14 @@ __all__ = [
     "KIM_BA_BROWN_AR6_COEFFICIENTS",
     "ar_spectrum",
     "common_oscillator_coherence",
+    "factor_ar_polynomial",
     "generate_ar_process",
     "generate_common_oscillator_signals",
+    "generate_three_rhythm_bivariate",
     "generate_var1_process",
+    "three_rhythm_coherence",
+    "three_rhythm_marginal_spectrum",
+    "tune_band_variances",
     "var1_coherence",
     "var1_spectral_density",
 ]
@@ -473,3 +479,412 @@ def var1_coherence(
     s_yy = np.real(csm[..., 1, 1])
     s_xy = csm[..., 0, 1]
     return (np.abs(s_xy) ** 2) / (s_xx * s_yy)
+
+
+# ---------------------------------------------------------------------------
+# Three-rhythm bivariate process (factored from an AR(p) parent)
+# ---------------------------------------------------------------------------
+
+
+def factor_ar_polynomial(
+    coefficients: NDArray[np.floating],
+) -> NDArray[np.floating]:
+    r"""Factor an AR(p) polynomial into AR(2) pole pairs.
+
+    The AR(p) characteristic polynomial in the AR pole space is
+    :math:`A(z) = z^p - \sum_{k=1}^p \phi_k z^{p-k}`. For real coefficients
+    its roots come in real values and complex-conjugate pairs. Stable AR
+    processes have all roots strictly inside the unit disk. This helper
+    returns one representative per conjugate pair, sorted by angle so the
+    result is a deterministic (lowest, ..., highest) frequency ordering.
+
+    Parameters
+    ----------
+    coefficients : NDArray[np.floating]
+        Autoregressive coefficients :math:`(\phi_1, \ldots, \phi_p)` with
+        even ``p``. Shape ``(p,)``.
+
+    Returns
+    -------
+    NDArray[np.floating]
+        Per-band ``(r, theta)`` array. Shape ``(p / 2, 2)``, with rows
+        sorted by ``theta`` (ascending). For each band :math:`(r_i,
+        \theta_i)` the corresponding AR(2) factor is
+        :math:`1 - 2 r_i \cos\theta_i\, B + r_i^2 B^2`.
+
+    Raises
+    ------
+    ValueError
+        If ``p`` is odd, if the polynomial is unstable (any root has
+        ``|z| >= 1``), or if any pole pair is real (``Im(z) == 0``).
+    """
+    coefficients = np.asarray(coefficients, dtype=float)
+    p = coefficients.shape[0]
+    if p % 2 != 0:
+        raise ValueError(f"AR order must be even for AR(2) factorization, got p={p}.")
+
+    poly = np.concatenate(([1.0], -coefficients))
+    roots = np.roots(poly)
+
+    if np.max(np.abs(roots)) >= 1.0:
+        raise ValueError(
+            f"AR polynomial is not stable; max |root| = {np.max(np.abs(roots)):.4f}. "
+            "All AR poles must lie strictly inside the unit disk."
+        )
+
+    upper_half = roots[np.imag(roots) > 0.0]
+    if upper_half.shape[0] != p // 2:
+        raise ValueError(
+            f"AR polynomial does not factor into {p // 2} complex-conjugate pairs "
+            f"(found {upper_half.shape[0]} upper-half roots; AR(2) factorization "
+            "requires every pole to be complex)."
+        )
+
+    upper_half = upper_half[np.argsort(np.angle(upper_half))]
+    radii = np.abs(upper_half)
+    angles = np.angle(upper_half)
+    return np.column_stack([radii, angles])
+
+
+def _ar2_spectrum_per_band(
+    bands: NDArray[np.floating],
+    frequencies: NDArray[np.floating],
+    *,
+    fs: float,
+) -> NDArray[np.floating]:
+    """Return ``|A_i(e^{i 2pi f / fs})|^{-2}`` evaluated per band and frequency.
+
+    Parameters
+    ----------
+    bands : NDArray[np.floating]
+        ``(n_bands, 2)`` array of ``(r_i, theta_i)`` pole-pair parameters.
+    frequencies : NDArray[np.floating]
+        Frequencies in Hz. Shape ``(n_frequencies,)``.
+    fs : float
+        Sampling rate in Hz.
+
+    Returns
+    -------
+    NDArray[np.floating]
+        Band-wise inverse magnitude-squared. Shape ``(n_bands, n_frequencies)``.
+    """
+    omega = 2.0 * np.pi * np.asarray(frequencies, dtype=float) / fs
+    z_inv = np.exp(-1j * omega)  # (n_frequencies,)
+    z_inv2 = z_inv**2
+
+    radii = bands[:, 0:1]  # (n_bands, 1)
+    angles = bands[:, 1:2]
+    cos_theta = np.cos(angles)
+
+    # |A_i(omega)|^2 = |1 - 2 r_i cos(theta_i) z^{-1} + r_i^2 z^{-2}|^2
+    a_of_omega = (
+        1.0 - 2.0 * radii * cos_theta * z_inv[np.newaxis, :] + (radii**2) * z_inv2[np.newaxis, :]
+    )
+    return 1.0 / np.abs(a_of_omega) ** 2
+
+
+def tune_band_variances(
+    coefficients: NDArray[np.floating],
+    *,
+    fs: float = 1.0,
+    innovation_variance: float = 1.0,
+    n_freq: int = 4096,
+) -> NDArray[np.floating]:
+    r"""Find non-negative AR(2) variances whose sum-spectrum best fits AR(p).
+
+    Solves the non-negative least-squares problem
+
+    .. math::
+
+        \min_{\sigma_i^2 \ge 0}
+        \int_0^{f_s/2} \Bigl( \sum_i \tfrac{\sigma_i^2}{|A_i(f)|^2}
+                              - \tfrac{\sigma_v^2}{|A(f)|^2} \Bigr)^{2} df,
+
+    discretised on a uniform frequency grid with ``n_freq`` points.
+
+    Parameters
+    ----------
+    coefficients : NDArray[np.floating]
+        AR(p) coefficients with even ``p``.
+    fs : float, optional
+        Sampling rate. Default ``1.0``.
+    innovation_variance : float, optional
+        Parent AR(p) innovation variance :math:`\sigma_v^2`. Default ``1.0``.
+    n_freq : int, optional
+        Number of grid points used for the least-squares fit. Default ``4096``.
+
+    Returns
+    -------
+    NDArray[np.floating]
+        Per-band innovation variances :math:`(\sigma_1^2, \ldots, \sigma_{p/2}^2)`.
+        Shape ``(p / 2,)``.
+
+    Notes
+    -----
+    The exact AR(p) spectrum cannot be reproduced by a sum of independent
+    AR(2) processes when the AR(p) factors share a single white innovation
+    -- the constraint is over-determined as a function of frequency. This
+    least-squares fit is the closest achievable approximation; the residual
+    is small when the AR(2) peaks are well separated.
+    """
+    bands = factor_ar_polynomial(coefficients)
+    frequencies = np.linspace(0.0, fs / 2.0, n_freq, endpoint=False)
+    band_predictors = _ar2_spectrum_per_band(bands, frequencies, fs=fs)  # (n_bands, n_freq)
+
+    # Target: AR(p) spectrum sigma_v^2 / |A(omega)|^2 evaluated on the same grid.
+    omega = 2.0 * np.pi * frequencies / fs
+    z_inv_powers = np.array([np.exp(-1j * k * omega) for k in range(coefficients.shape[0] + 1)])
+    a_full_coeffs = np.concatenate(([1.0], -np.asarray(coefficients, dtype=float)))
+    a_omega = a_full_coeffs @ z_inv_powers
+    target_ar = innovation_variance / np.abs(a_omega) ** 2
+
+    # Non-negative least-squares fit on a uniform-weight grid.
+    a_matrix = band_predictors.T  # (n_freq, n_bands)
+    sigmas_sq, _ = nnls(a_matrix, target_ar)
+    if np.any(sigmas_sq <= 0):
+        # Replace any exact zeros with a small positive floor so downstream
+        # RNGs do not collapse to a degenerate per-band noise.
+        sigmas_sq = np.maximum(sigmas_sq, 1e-6 * sigmas_sq.max())
+    return sigmas_sq
+
+
+def three_rhythm_marginal_spectrum(
+    coefficients: NDArray[np.floating],
+    frequencies: NDArray[np.floating],
+    *,
+    fs: float,
+    band_variances: NDArray[np.floating] | None = None,
+    innovation_variance: float = 1.0,
+) -> NDArray[np.floating]:
+    r"""Theoretical marginal spectrum of the three-rhythm bivariate process.
+
+    Returns :math:`S(f) = \sum_i \sigma_i^2 / |A_i(f)|^2`, the spectrum of
+    each channel of the bivariate process built by summing AR(2) rhythms
+    with independent innovations.
+
+    Parameters
+    ----------
+    coefficients : NDArray[np.floating]
+        AR(p) parent coefficients (used to derive the AR(2) factors).
+    frequencies : NDArray[np.floating]
+        Evaluation frequencies in Hz. Shape ``(n_frequencies,)``.
+    fs : float
+        Sampling rate.
+    band_variances : NDArray[np.floating] or None, optional
+        Per-band innovation variances :math:`\sigma_i^2`. If ``None``, the
+        variances are tuned by :func:`tune_band_variances`.
+    innovation_variance : float, optional
+        Innovation variance passed to the variance tuner if
+        ``band_variances`` is ``None``.
+
+    Returns
+    -------
+    NDArray[np.floating]
+        Marginal spectrum. Shape ``(n_frequencies,)``.
+    """
+    bands = factor_ar_polynomial(coefficients)
+    if band_variances is None:
+        band_variances = tune_band_variances(
+            coefficients, fs=fs, innovation_variance=innovation_variance
+        )
+    band_variances = np.asarray(band_variances, dtype=float)
+    if band_variances.shape != (bands.shape[0],):
+        raise ValueError(
+            f"band_variances must have shape ({bands.shape[0]},), got {band_variances.shape}."
+        )
+    band_predictors = _ar2_spectrum_per_band(bands, frequencies, fs=fs)
+    return band_variances @ band_predictors
+
+
+def three_rhythm_coherence(
+    coefficients: NDArray[np.floating],
+    frequencies: NDArray[np.floating],
+    band_correlations: NDArray[np.floating],
+    *,
+    fs: float,
+    band_variances: NDArray[np.floating] | None = None,
+    innovation_variance: float = 1.0,
+) -> NDArray[np.floating]:
+    r"""Theoretical magnitude-squared coherence of the three-rhythm bivariate process.
+
+    With per-band innovation correlations :math:`\rho_i` and variances
+    :math:`\sigma_i^2`, the cross-spectrum is
+    :math:`S_{xy}(f) = \sum_i \rho_i \sigma_i^2 / |A_i(f)|^2` and the
+    marginal :math:`S_{xx}(f) = S_{yy}(f) = \sum_i \sigma_i^2 / |A_i(f)|^2`,
+    so :math:`C_{xy}(f) = |S_{xy}(f)|^2 / (S_{xx}(f)\, S_{yy}(f))`.
+
+    Near a well-separated AR(2) peak :math:`f_i`, one band dominates and
+    :math:`C_{xy}(f_i) \approx \rho_i^2`.
+
+    Parameters
+    ----------
+    coefficients : NDArray[np.floating]
+        AR(p) parent coefficients.
+    frequencies : NDArray[np.floating]
+        Evaluation frequencies.
+    band_correlations : NDArray[np.floating]
+        Per-band innovation correlations :math:`\rho_i \in [-1, 1]`. Shape
+        ``(n_bands,)``.
+    fs : float
+        Sampling rate.
+    band_variances : NDArray[np.floating] or None, optional
+        Per-band innovation variances. Tuned automatically if ``None``.
+    innovation_variance : float, optional
+        Parent innovation variance, used only when ``band_variances`` is
+        ``None``.
+
+    Returns
+    -------
+    NDArray[np.floating]
+        Theoretical coherence in :math:`[0, 1]`. Shape ``(n_frequencies,)``.
+    """
+    bands = factor_ar_polynomial(coefficients)
+    correlations = np.asarray(band_correlations, dtype=float)
+    if correlations.shape != (bands.shape[0],):
+        raise ValueError(
+            f"band_correlations must have shape ({bands.shape[0]},), got {correlations.shape}."
+        )
+    if np.any(np.abs(correlations) > 1.0):
+        raise ValueError("band_correlations must lie in [-1, 1].")
+
+    if band_variances is None:
+        band_variances = tune_band_variances(
+            coefficients, fs=fs, innovation_variance=innovation_variance
+        )
+    band_variances = np.asarray(band_variances, dtype=float)
+    band_predictors = _ar2_spectrum_per_band(bands, frequencies, fs=fs)
+
+    s_xx = band_variances @ band_predictors
+    s_xy = (band_variances * correlations) @ band_predictors
+    return s_xy**2 / (s_xx * s_xx)
+
+
+def generate_three_rhythm_bivariate(
+    n_time: int,
+    *,
+    fs: float,
+    coefficients: NDArray[np.floating] = KIM_BA_BROWN_AR6_COEFFICIENTS,
+    band_correlations: tuple[float, ...] | NDArray[np.floating] = (0.3, 0.0, 0.95),
+    band_variances: NDArray[np.floating] | None = None,
+    innovation_variance: float = 1.0,
+    burnin: int = 500,
+    rng: np.random.Generator | int | None = None,
+) -> NDArray[np.floating]:
+    r"""Bivariate process built as a sum of correlated AR(2) rhythms.
+
+    Each rhythm is the AR(2) factor of a parent AR(p) polynomial driven
+    by per-band bivariate Gaussian innovations:
+
+    .. math::
+
+        \begin{pmatrix} \varepsilon_{i,t}^x \\ \varepsilon_{i,t}^y \end{pmatrix}
+        \sim \mathcal{N}\!\left( \mathbf{0},\,
+            \sigma_i^2 \begin{bmatrix} 1 & \rho_i \\ \rho_i & 1 \end{bmatrix}
+        \right) ,
+
+    independent across bands and time. Each channel is filtered through
+    :math:`1/A_i(B)` and the rhythms are summed:
+
+    .. math::
+        x_t = \sum_i \frac{1}{A_i(B)}\, \varepsilon_{i,t}^x , \qquad
+        y_t = \sum_i \frac{1}{A_i(B)}\, \varepsilon_{i,t}^y .
+
+    By construction, near the AR(2) peak :math:`f_i`, the marginal
+    spectrum is dominated by band :math:`i` and the magnitude-squared
+    coherence is approximately :math:`\rho_i^2`.
+
+    Parameters
+    ----------
+    n_time : int
+        Number of samples to return (excluding ``burnin``).
+    fs : float
+        Sampling rate.
+    coefficients : NDArray[np.floating], optional
+        AR(p) parent coefficients (even ``p``). Default
+        :data:`KIM_BA_BROWN_AR6_COEFFICIENTS`, which factors into three
+        AR(2) rhythms at normalized frequencies near 0.05, 0.15, and
+        0.175 cyc/sample.
+    band_correlations : sequence of float, optional
+        Per-band innovation correlations :math:`\rho_i`. Default
+        ``(0.3, 0.0, 0.95)``: weak / independent / strong, ordered from
+        lowest- to highest-frequency rhythm.
+    band_variances : NDArray[np.floating] or None, optional
+        Per-band innovation variances. Tuned automatically by
+        :func:`tune_band_variances` if ``None``.
+    innovation_variance : float, optional
+        Parent AR(p) innovation variance :math:`\sigma_v^2`. Used only
+        when ``band_variances`` is ``None``. Default ``1.0``.
+    burnin : int, optional
+        Samples generated and discarded at the start of each band's
+        AR(2) recursion. Default ``500`` (long enough for the high-r
+        AR(6) factors to mix).
+    rng : numpy.random.Generator, int, or None, optional
+        Random source.
+
+    Returns
+    -------
+    NDArray[np.floating]
+        Bivariate signals stacked along the leading axis. Shape
+        ``(2, n_time)``. May be unpacked via
+        ``x, y = generate_three_rhythm_bivariate(...)``.
+
+    Raises
+    ------
+    ValueError
+        If shapes are inconsistent or correlations lie outside ``[-1, 1]``.
+    """
+    if n_time < 1:
+        raise ValueError(f"n_time must be >= 1, got {n_time}.")
+    if burnin < 0:
+        raise ValueError(f"burnin must be >= 0, got {burnin}.")
+
+    bands = factor_ar_polynomial(coefficients)
+    n_bands = bands.shape[0]
+    correlations = np.asarray(band_correlations, dtype=float)
+    if correlations.shape != (n_bands,):
+        raise ValueError(f"band_correlations must have length {n_bands}, got {correlations.shape}.")
+    if np.any(np.abs(correlations) > 1.0):
+        raise ValueError("band_correlations must lie in [-1, 1].")
+
+    if band_variances is None:
+        band_variances = tune_band_variances(
+            coefficients, fs=fs, innovation_variance=innovation_variance
+        )
+    band_variances = np.asarray(band_variances, dtype=float)
+
+    generator = _as_generator(rng)
+    band_rngs = generator.spawn(n_bands)
+
+    total = burnin + n_time
+    out = np.zeros((2, n_time))
+
+    for i in range(n_bands):
+        r_i, theta_i = bands[i]
+        # AR(2): x_t = phi1 x_{t-1} + phi2 x_{t-2} + e_t with
+        # phi1 = 2 r cos(theta), phi2 = -r^2.
+        phi1 = 2.0 * r_i * np.cos(theta_i)
+        phi2 = -(r_i**2)
+        sigma = float(np.sqrt(band_variances[i]))
+        rho = float(correlations[i])
+        cov = np.array([[1.0, rho], [rho, 1.0]])
+        noise = sigma * band_rngs[i].multivariate_normal(np.zeros(2), cov, size=total)
+
+        # Two independent AR(2) recursions sharing per-time correlated noise.
+        x_state = np.zeros(2)
+        y_state = np.zeros(2)
+        x_band = np.empty(total)
+        y_band = np.empty(total)
+        for t in range(total):
+            x_new = phi1 * x_state[1] + phi2 * x_state[0] + noise[t, 0]
+            y_new = phi1 * y_state[1] + phi2 * y_state[0] + noise[t, 1]
+            x_band[t] = x_new
+            y_band[t] = y_new
+            x_state[0] = x_state[1]
+            x_state[1] = x_new
+            y_state[0] = y_state[1]
+            y_state[1] = y_new
+
+        out[0] += x_band[burnin:]
+        out[1] += y_band[burnin:]
+
+    return out

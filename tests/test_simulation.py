@@ -10,9 +10,14 @@ from mfdb.simulation import (
     KIM_BA_BROWN_AR6_COEFFICIENTS,
     ar_spectrum,
     common_oscillator_coherence,
+    factor_ar_polynomial,
     generate_ar_process,
     generate_common_oscillator_signals,
+    generate_three_rhythm_bivariate,
     generate_var1_process,
+    three_rhythm_coherence,
+    three_rhythm_marginal_spectrum,
+    tune_band_variances,
     var1_coherence,
     var1_spectral_density,
 )
@@ -156,3 +161,131 @@ class TestCommonOscillator:
         assert coh.max() > 0.9
         far_idx = np.argmin(np.abs(freqs - 90.0))
         assert coh[far_idx] < 0.1
+
+
+class TestThreeRhythm:
+    def test_factor_ar_polynomial_shape_and_stability(self) -> None:
+        bands = factor_ar_polynomial(KIM_BA_BROWN_AR6_COEFFICIENTS)
+        assert bands.shape == (3, 2)
+        radii = bands[:, 0]
+        assert (radii < 1.0).all()
+        # AR(6) has all imaginary roots -- no purely real poles
+        assert (radii > 0.0).all()
+        angles = bands[:, 1]
+        # Sorted ascending
+        assert np.all(np.diff(angles) > 0)
+
+    def test_factor_rejects_odd_order(self) -> None:
+        with pytest.raises(ValueError, match="even"):
+            factor_ar_polynomial(np.array([0.5, 0.3, 0.1]))
+
+    def test_factor_rejects_unstable(self) -> None:
+        # AR(2) with poles outside unit circle.
+        with pytest.raises(ValueError, match="not stable"):
+            factor_ar_polynomial(np.array([2.0, -1.5]))
+
+    def test_tuned_variances_nonnegative(self) -> None:
+        sigmas2 = tune_band_variances(KIM_BA_BROWN_AR6_COEFFICIENTS)
+        assert sigmas2.shape == (3,)
+        assert (sigmas2 > 0).all()
+
+    def test_tuned_spectrum_matches_at_peaks(self) -> None:
+        """Sum-of-AR(2) spectrum should match AR(6) at each peak frequency."""
+        bands = factor_ar_polynomial(KIM_BA_BROWN_AR6_COEFFICIENTS)
+        peak_freqs = bands[:, 1] / (2.0 * np.pi)  # cyc/sample at fs=1
+        freqs = np.linspace(0.0, 0.5, 4096, endpoint=False)
+        sigmas2 = tune_band_variances(KIM_BA_BROWN_AR6_COEFFICIENTS)
+        s_three = three_rhythm_marginal_spectrum(
+            KIM_BA_BROWN_AR6_COEFFICIENTS, freqs, fs=1.0, band_variances=sigmas2
+        )
+        s_ar6 = ar_spectrum(KIM_BA_BROWN_AR6_COEFFICIENTS, freqs, fs=1.0)
+        for f0 in peak_freqs:
+            i = int(np.argmin(np.abs(freqs - f0)))
+            ratio = s_three[i] / s_ar6[i]
+            assert 0.9 < ratio < 1.1, f"peak match at f={f0:.3f}: ratio={ratio:.3f}"
+
+    def test_three_rhythm_coherence_at_peaks(self) -> None:
+        """Theoretical coherence at each peak should be approximately rho_i^2."""
+        bands = factor_ar_polynomial(KIM_BA_BROWN_AR6_COEFFICIENTS)
+        peak_freqs = bands[:, 1] / (2.0 * np.pi)
+        rhos = np.array([0.3, 0.0, 0.95])
+        freqs = np.linspace(0.0, 0.5, 4096, endpoint=False)
+        coh = three_rhythm_coherence(KIM_BA_BROWN_AR6_COEFFICIENTS, freqs, rhos, fs=1.0)
+        for rho_i, f0 in zip(rhos, peak_freqs, strict=True):
+            i = int(np.argmin(np.abs(freqs - f0)))
+            np.testing.assert_allclose(coh[i], rho_i**2, atol=0.02)
+
+    def test_three_rhythm_coherence_in_unit_interval(self) -> None:
+        freqs = np.linspace(0.0, 0.5, 256, endpoint=False)
+        coh = three_rhythm_coherence(
+            KIM_BA_BROWN_AR6_COEFFICIENTS, freqs, np.array([0.3, 0.0, 0.95]), fs=1.0
+        )
+        assert ((coh >= 0.0) & (coh <= 1.0)).all()
+
+    def test_three_rhythm_coherence_rejects_bad_rho(self) -> None:
+        freqs = np.linspace(0.0, 0.5, 32, endpoint=False)
+        with pytest.raises(ValueError, match="\\[-1, 1\\]"):
+            three_rhythm_coherence(
+                KIM_BA_BROWN_AR6_COEFFICIENTS, freqs, np.array([1.5, 0.0, 0.0]), fs=1.0
+            )
+
+    def test_generate_three_rhythm_shape_and_unpacking(self) -> None:
+        x, y = generate_three_rhythm_bivariate(n_time=512, fs=1.0, rng=0)
+        assert x.shape == (512,)
+        assert y.shape == (512,)
+        assert np.isfinite(x).all()
+        assert np.isfinite(y).all()
+
+    def test_generate_three_rhythm_seed_determinism(self) -> None:
+        a = generate_three_rhythm_bivariate(n_time=256, fs=1.0, rng=42)
+        b = generate_three_rhythm_bivariate(n_time=256, fs=1.0, rng=42)
+        np.testing.assert_array_equal(a, b)
+
+    def test_generate_three_rhythm_rejects_bad_correlations(self) -> None:
+        with pytest.raises(ValueError, match="\\[-1, 1\\]"):
+            generate_three_rhythm_bivariate(
+                n_time=64, fs=1.0, band_correlations=(0.5, 0.0, 1.5), rng=0
+            )
+
+    def test_generate_three_rhythm_rejects_bad_n_time(self) -> None:
+        with pytest.raises(ValueError, match=">= 1"):
+            generate_three_rhythm_bivariate(n_time=0, fs=1.0)
+
+    @pytest.mark.slow
+    def test_empirical_marginal_matches_theory(self) -> None:
+        """Long realization's multitaper PSD should track three-rhythm theory."""
+        from mfdb.core import cross_spectral_matrix, multitaper_eigenspectra
+
+        x, y = generate_three_rhythm_bivariate(
+            n_time=32768, fs=1.0, band_correlations=(0.3, 0.0, 0.95), rng=0
+        )
+        freqs, eigs = multitaper_eigenspectra(np.stack([x, y]), fs=1.0, time_half_bandwidth=8.0)
+        csm = cross_spectral_matrix(eigs)
+        emp_xx = np.real(csm[:, 0, 0])
+        truth_three = three_rhythm_marginal_spectrum(KIM_BA_BROWN_AR6_COEFFICIENTS, freqs, fs=1.0)
+        # Correlation across the active band (AR(6) > 1% of peak).
+        s_ar6 = ar_spectrum(KIM_BA_BROWN_AR6_COEFFICIENTS, freqs, fs=1.0)
+        mask = s_ar6 > 0.01 * s_ar6.max()
+        corr = np.corrcoef(emp_xx[mask], truth_three[mask])[0, 1]
+        assert corr > 0.9
+
+    @pytest.mark.slow
+    def test_empirical_coherence_at_peaks_matches_rho_squared(self) -> None:
+        from mfdb.core import cross_spectral_matrix, multitaper_eigenspectra
+
+        rhos = np.array([0.3, 0.0, 0.95])
+        x, y = generate_three_rhythm_bivariate(
+            n_time=32768, fs=1.0, band_correlations=tuple(rhos), rng=0
+        )
+        freqs, eigs = multitaper_eigenspectra(np.stack([x, y]), fs=1.0, time_half_bandwidth=8.0)
+        csm = cross_spectral_matrix(eigs)
+        s_xx = np.real(csm[:, 0, 0])
+        s_yy = np.real(csm[:, 1, 1])
+        s_xy = csm[:, 0, 1]
+        coh_emp = np.abs(s_xy) ** 2 / (s_xx * s_yy)
+
+        bands = factor_ar_polynomial(KIM_BA_BROWN_AR6_COEFFICIENTS)
+        peak_freqs = bands[:, 1] / (2.0 * np.pi)
+        for rho_i, f0 in zip(rhos, peak_freqs, strict=True):
+            i = int(np.argmin(np.abs(freqs - f0)))
+            np.testing.assert_allclose(coh_emp[i], rho_i**2, atol=0.1)

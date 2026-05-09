@@ -16,6 +16,7 @@ SCRIPTS: tuple[str, ...] = (
     "generate_figure01.py",
     "generate_figureS1.py",
     "generate_figureS2.py",
+    "generate_figureS3.py",
 )
 
 
