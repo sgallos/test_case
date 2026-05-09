@@ -14,10 +14,10 @@ the marginal spectrum approximates the AR(6) spectrum at the peaks
 (Supplement S3 verifies the match). MFDB CIs should track the theoretical
 band-specific coherence.
 
-Layout: a single panel showing the coherence point estimate, 95% MFDB CI,
-and analytic ground truth, with vertical guides at each AR(2) peak
-annotated with rho. Inset reports empirical coverage of the 95% CI over
-N independent realizations.
+Layout: one panel shows the coherence point estimate, 95% MFDB CI, and
+analytic ground truth, with vertical guides at each AR(2) peak annotated with
+rho. A second panel reports empirical coverage of the 95% CI over N
+independent realizations.
 
 Outputs: ``paper/figures/figure01.{pdf,png}``.
 """
@@ -222,7 +222,8 @@ def main() -> None:
             f"MFDB={result.point_estimate[i]:.3f} | "
             f"95% CI=[{result.ci_lower[i]:.3f}, {result.ci_upper[i]:.3f}]"
         )
-    print(f"Mean empirical coverage: {coverage.mean():.3f} (nominal {1.0 - ALPHA:.2f})")
+    mean_interior_coverage = np.nanmean(coverage_plot)
+    print(f"Mean empirical coverage: {mean_interior_coverage:.3f} (nominal {1.0 - ALPHA:.2f})")
 
 
 if __name__ == "__main__":
