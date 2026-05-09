@@ -45,6 +45,7 @@ N_TIME: int = 32768
 TIME_HALF_BANDWIDTH: float = 8.0
 BAND_CORRELATIONS: tuple[float, float, float] = (0.3, 0.0, 0.95)
 SEED: int = 0
+XLIM_HZ: tuple[float, float] = (0.0, 0.30)
 
 
 def _output_dir() -> Path:
@@ -93,9 +94,23 @@ def main() -> None:
         band_variances=band_variances,
     )
 
-    fig, (ax_psd, ax_coh) = plt.subplots(2, 1, figsize=(3.5, 5.0))
+    fig, (ax_psd, ax_coh) = plt.subplots(
+        2,
+        1,
+        figsize=(3.5, 4.6),
+        sharex=True,
+        gridspec_kw={"hspace": 0.24},
+    )
 
     # --- (a) PSD overlay --------------------------------------------------
+    ax_psd.plot(
+        frequencies,
+        s_xx_emp,
+        color=OKABE_ITO["blue"],
+        linewidth=0.45,
+        alpha=0.55,
+        label="Multitaper $\\hat{S}_{XX}$",
+    )
     ax_psd.plot(frequencies, s_ar6, color=OKABE_ITO["black"], label="AR(6) (analytic)")
     ax_psd.plot(
         frequencies,
@@ -104,18 +119,8 @@ def main() -> None:
         linestyle="--",
         label="Three-rhythm (analytic)",
     )
-    ax_psd.plot(
-        frequencies,
-        s_xx_emp,
-        color=OKABE_ITO["blue"],
-        linewidth=0.6,
-        alpha=0.85,
-        label="Multitaper $\\hat{S}_{XX}$",
-    )
     ax_psd.set_yscale("log")
-    ax_psd.set_xlim(0.0, 0.5)
-    ax_psd.set_xticks([0.0, 0.1, 0.2, 0.3, 0.4, 0.5])
-    ax_psd.set_xlabel("Frequency (cycles/sample)")
+    ax_psd.set_xlim(*XLIM_HZ)
     ax_psd.set_ylabel("Power")
     ax_psd.legend(frameon=False, loc="lower left", fontsize=6)
     for f0 in peak_freqs:
@@ -123,35 +128,34 @@ def main() -> None:
     ax_psd.set_title("(a) Power spectrum", fontsize=8, loc="left")
 
     # --- (b) coherence overlay --------------------------------------------
-    ax_coh.plot(frequencies, coh_three, color=OKABE_ITO["black"], label="Three-rhythm (analytic)")
     ax_coh.plot(
         frequencies,
         coh_emp,
         color=OKABE_ITO["blue"],
-        linewidth=0.6,
-        alpha=0.85,
+        linewidth=0.45,
+        alpha=0.55,
         label="Multitaper $\\hat{C}_{XY}$",
     )
-    ax_coh.set_xlim(0.0, 0.5)
+    ax_coh.plot(frequencies, coh_three, color=OKABE_ITO["black"], label="Three-rhythm (analytic)")
+    ax_coh.set_xlim(*XLIM_HZ)
     ax_coh.set_ylim(0.0, 1.0)
-    ax_coh.set_xticks([0.0, 0.1, 0.2, 0.3, 0.4, 0.5])
+    ax_coh.set_xticks(np.linspace(XLIM_HZ[0], XLIM_HZ[1], 4))
     ax_coh.set_xlabel("Frequency (cycles/sample)")
     ax_coh.set_ylabel("Coherence")
-    ax_coh.legend(frameon=False, loc="upper right", fontsize=6)
-    for f0, rho in zip(peak_freqs, BAND_CORRELATIONS, strict=True):
+    ax_coh.legend(frameon=False, loc="lower left", fontsize=6)
+    label_y = (0.96, 0.86, 0.96)
+    for f0, rho, y_pos in zip(peak_freqs, BAND_CORRELATIONS, label_y, strict=True):
         ax_coh.axvline(f0, color=OKABE_ITO["bluish_green"], linestyle=":", linewidth=0.5)
         ax_coh.text(
             f0,
-            1.02,
+            y_pos,
             f"$\\rho={rho:.2f}$",
             ha="center",
-            va="bottom",
+            va="top",
             fontsize=6,
             color=OKABE_ITO["bluish_green"],
         )
     ax_coh.set_title("(b) Coherence", fontsize=8, loc="left")
-
-    fig.tight_layout()
 
     pdf_path = output_dir / "figureS3.pdf"
     png_path = output_dir / "figureS3.png"

@@ -2,12 +2,12 @@
 
 Reproduces the simulation of Kim, Ba & Brown (2018, Eq. 12 / Sec. IV-A): the
 multitaper spectrum estimate of a single AR(6) realization of length 1024
-with ``NW = 4`` and ``M = 4`` tapers, overlaid with three confidence-interval
-estimators:
+with ``NW = 4`` and ``M = 4`` tapers, overlaid with analytic ground truth and
+two confidence-interval estimators:
 
 - 95% MFDB CI (proposed bootstrap),
 - 95% multitaper jackknife CI (Thomson & Chave 1991, log-spectrum form),
-- theoretical AR(6) spectrum (analytic ground truth).
+- theoretical AR(6) spectrum.
 
 Output: ``paper/figures/figureS1.{pdf,png}``.
 """
@@ -67,12 +67,23 @@ def main() -> None:
 
     fig, ax = plt.subplots(figsize=(3.5, 2.6))
 
-    ax.plot(
+    ax.fill_between(
         mfdb_result.frequencies,
-        truth,
-        color=OKABE_ITO["bluish_green"],
-        label="Theoretical",
-        linewidth=1.0,
+        mfdb_result.ci_lower,
+        mfdb_result.ci_upper,
+        color=OKABE_ITO["sky_blue"],
+        alpha=0.22,
+        linewidth=0,
+        label="MFDB 95% CI",
+    )
+    ax.fill_between(
+        jack_result.frequencies,
+        jack_result.ci_lower,
+        jack_result.ci_upper,
+        color=OKABE_ITO["orange"],
+        alpha=0.16,
+        linewidth=0,
+        label="Jackknife 95% CI",
     )
     ax.plot(
         mfdb_result.frequencies,
@@ -83,33 +94,11 @@ def main() -> None:
     )
     ax.plot(
         mfdb_result.frequencies,
-        mfdb_result.ci_lower,
-        color=OKABE_ITO["blue"],
+        truth,
+        color=OKABE_ITO["bluish_green"],
         linestyle="--",
-        linewidth=0.7,
-        label="MFDB 95% CI",
-    )
-    ax.plot(
-        mfdb_result.frequencies,
-        mfdb_result.ci_upper,
-        color=OKABE_ITO["blue"],
-        linestyle="--",
-        linewidth=0.7,
-    )
-    ax.plot(
-        jack_result.frequencies,
-        jack_result.ci_lower,
-        color=OKABE_ITO["vermillion"],
-        linestyle=":",
-        linewidth=0.7,
-        label="Jackknife 95% CI",
-    )
-    ax.plot(
-        jack_result.frequencies,
-        jack_result.ci_upper,
-        color=OKABE_ITO["vermillion"],
-        linestyle=":",
-        linewidth=0.7,
+        label="Analytic spectrum",
+        linewidth=1.0,
     )
 
     ax.set_yscale("log")

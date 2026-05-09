@@ -21,6 +21,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.colors import TwoSlopeNorm
 
 from mfdb.core import mfdb_coherence
 from mfdb.plotting import apply_paper_style
@@ -120,14 +121,18 @@ def main() -> None:
     span = max(nominal - grid.min(), grid.max() - nominal, 0.05)
     vmin = max(0.0, nominal - span)
     vmax = min(1.0, nominal + span)
+    norm = TwoSlopeNorm(vmin=vmin, vcenter=nominal, vmax=vmax)
     im = ax.imshow(
         grid,
         cmap="RdBu_r",
-        vmin=vmin,
-        vmax=vmax,
+        norm=norm,
         origin="lower",
         aspect="auto",
     )
+    ax.set_xticks(np.arange(-0.5, len(N_TIME_GRID), 1), minor=True)
+    ax.set_yticks(np.arange(-0.5, len(NW_GRID), 1), minor=True)
+    ax.grid(which="minor", color="white", linewidth=0.6)
+    ax.tick_params(which="minor", bottom=False, left=False)
     ax.set_xticks(range(len(N_TIME_GRID)))
     ax.set_xticklabels([str(n) for n in N_TIME_GRID])
     ax.set_yticks(range(len(NW_GRID)))
@@ -138,9 +143,12 @@ def main() -> None:
     cbar.set_label("Mean coverage", fontsize=7)
     cbar.ax.axhline(1.0 - ALPHA, color="black", linestyle="--", linewidth=0.6)
 
+    cmap = im.get_cmap()
     for i in range(grid.shape[0]):
         for j in range(grid.shape[1]):
-            colour = "white" if grid[i, j] < (vmin + vmax) / 2 else "black"
+            rgba = cmap(norm(grid[i, j]))
+            luminance = 0.2126 * rgba[0] + 0.7152 * rgba[1] + 0.0722 * rgba[2]
+            colour = "black" if luminance > 0.62 else "white"
             ax.text(j, i, f"{grid[i, j]:.2f}", ha="center", va="center", fontsize=6, color=colour)
 
     pdf_path = output_dir / "figureS2.pdf"

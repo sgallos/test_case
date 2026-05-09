@@ -30,7 +30,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from mfdb.core import mfdb_coherence
-from mfdb.plotting import OKABE_ITO, apply_paper_style, plot_coherence
+from mfdb.plotting import OKABE_ITO, apply_paper_style
 from mfdb.simulation import (
     KIM_BA_BROWN_AR6_COEFFICIENTS,
     factor_ar_polynomial,
@@ -122,36 +122,61 @@ def main() -> None:
         band_variances=band_variances,
     )
 
-    fig, ax = plt.subplots(figsize=(3.5, 2.6))
-    plot_coherence(
-        result,
-        ax=ax,
+    fig, (ax, ax_cov) = plt.subplots(
+        2,
+        1,
+        figsize=(3.5, 3.35),
+        sharex=True,
+        gridspec_kw={"height_ratios": [2.2, 1.0], "hspace": 0.08},
+    )
+    ax.fill_between(
+        result.frequencies,
+        result.ci_lower,
+        result.ci_upper,
+        color=OKABE_ITO["sky_blue"],
+        alpha=0.28,
+        linewidth=0,
+        label="95% CI",
+    )
+    ax.plot(
+        result.frequencies,
+        result.point_estimate,
         color=OKABE_ITO["blue"],
+        linewidth=0.75,
         label="MFDB estimate",
-        truth=truth,
-        truth_color=OKABE_ITO["black"],
-        truth_label="Theoretical",
+        zorder=3,
+    )
+    ax.plot(
+        result.frequencies,
+        truth,
+        color=OKABE_ITO["black"],
+        linestyle="--",
+        linewidth=1.0,
+        label="Analytic coherence",
+        zorder=4,
     )
     # Stagger labels vertically when adjacent peaks (mid/high) are close together
     # so the rho annotations do not overlap.
-    label_offsets = (1.02, 1.02, 1.08)
-    for f0, rho, offset in zip(peak_freqs, BAND_CORRELATIONS, label_offsets, strict=True):
+    label_y = (0.96, 0.86, 0.96)
+    for f0, rho, y_pos in zip(peak_freqs, BAND_CORRELATIONS, label_y, strict=True):
         ax.axvline(f0, color=OKABE_ITO["bluish_green"], linestyle=":", linewidth=0.5)
         ax.text(
             f0,
-            offset,
+            y_pos,
             f"$\\rho={rho:.2f}$",
             ha="center",
-            va="bottom",
+            va="top",
             fontsize=6,
             color=OKABE_ITO["bluish_green"],
         )
-    ax.legend(frameon=False, loc="center left", fontsize=6, bbox_to_anchor=(0.02, 0.55))
+        ax_cov.axvline(f0, color=OKABE_ITO["bluish_green"], linestyle=":", linewidth=0.5)
+    ax.legend(frameon=False, loc="lower left", fontsize=6)
     ax.set_xlim(*XLIM_HZ)
-    ax.set_xticks(np.linspace(XLIM_HZ[0], XLIM_HZ[1], 4))
-    ax.set_xlabel("Frequency (cycles/sample)")
+    ax.set_ylim(0.0, 1.02)
+    ax.set_ylabel("Coherence")
+    ax.set_title("(a) Coherence", fontsize=8, loc="left")
 
-    # --- Inset: empirical coverage rate. ---
+    # --- Lower panel: empirical coverage rate. ---
     print(
         f"Computing coverage over {N_REALIZATIONS_FOR_COVERAGE} realizations...",
         flush=True,
@@ -162,17 +187,18 @@ def main() -> None:
         n_realizations=N_REALIZATIONS_FOR_COVERAGE,
         base_seed=COVERAGE_BASE_SEED,
     )
+    coverage_plot = coverage.copy()
+    coverage_plot[[0, -1]] = np.nan
 
-    inset = ax.inset_axes((0.55, 0.12, 0.40, 0.28))
-    inset.plot(result.frequencies, coverage, color=OKABE_ITO["vermillion"], linewidth=0.8)
-    inset.axhline(1.0 - ALPHA, color=OKABE_ITO["black"], linestyle="--", linewidth=0.6)
-    inset.set_xlim(*XLIM_HZ)
-    inset.set_ylim(0.5, 1.0)
-    inset.set_xticks(np.linspace(XLIM_HZ[0], XLIM_HZ[1], 3))
-    inset.set_yticks([0.5, 0.75, 1.0])
-    inset.tick_params(labelsize=5.5, pad=1.5)
-    inset.set_xlabel("Frequency", fontsize=6, labelpad=1.5)
-    inset.set_ylabel("Coverage", fontsize=6, labelpad=1.5)
+    ax_cov.plot(result.frequencies, coverage_plot, color=OKABE_ITO["vermillion"], linewidth=0.8)
+    ax_cov.axhline(1.0 - ALPHA, color=OKABE_ITO["black"], linestyle="--", linewidth=0.6)
+    ax_cov.set_xlim(*XLIM_HZ)
+    ax_cov.set_ylim(0.5, 1.0)
+    ax_cov.set_yticks([0.5, 0.75, 0.95])
+    ax_cov.set_xticks(np.linspace(XLIM_HZ[0], XLIM_HZ[1], 4))
+    ax_cov.set_ylabel("Coverage")
+    ax_cov.set_xlabel("Frequency (cycles/sample)")
+    ax_cov.set_title("(b) Coverage", fontsize=8, loc="left")
 
     pdf_path = output_dir / "figure01.pdf"
     png_path = output_dir / "figure01.png"
