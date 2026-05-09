@@ -78,11 +78,21 @@ class TestJackknifeCoherence:
     ) -> None:
         x, y = var1_signals
         res = jackknife_coherence(x, y, fs=1.0)
-        # Tiny tolerance because the lower bound goes through tanh(max(0, ...))^2
-        # while the point goes through arctanh / sqrt with floor clipping.
-        tol = 1e-10
-        assert (res.ci_lower <= res.point_estimate + tol).all()
-        assert (res.point_estimate <= res.ci_upper + tol).all()
+        assert (res.ci_lower <= res.point_estimate).all()
+        assert (res.point_estimate <= res.ci_upper).all()
+
+    def test_zero_coherence_lower_bound_pinned_to_zero(self) -> None:
+        # When y is identically zero, the multitaper coherence is exactly 0.
+        # The Fisher floor inside arctanh would otherwise inflate the lower
+        # bound above 0; the final min(ci_lower, point_estimate) clamp must
+        # keep ci_lower at 0 so lower <= point holds with no slack.
+        rng = np.random.default_rng(0)
+        x = rng.standard_normal(1024)
+        y = np.zeros_like(x)
+        res = jackknife_coherence(x, y, fs=1.0)
+        assert (res.point_estimate == 0.0).all()
+        assert (res.ci_lower == 0.0).all()
+        assert (res.ci_lower <= res.point_estimate).all()
 
     def test_matches_mfdb_point_estimate(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
         x, y = var1_signals

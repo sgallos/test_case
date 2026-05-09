@@ -224,6 +224,11 @@ def jackknife_coherence(
     z_upper = z_point + t_quantile * z_se
     ci_lower = np.clip(np.tanh(z_lower) ** 2, 0.0, 1.0)
     ci_upper = np.clip(np.tanh(z_upper) ** 2, 0.0, 1.0)
+    # The Fisher floor inflates z_point at exact 0 / 1 coherence, while the
+    # returned point estimate is unfloored. Pin lower <= point <= upper so the
+    # invariant holds exactly even when SE is degenerate.
+    ci_lower = np.minimum(ci_lower, point_estimate)
+    ci_upper = np.maximum(ci_upper, point_estimate)
 
     return MFDBResult(
         frequencies=frequencies,
