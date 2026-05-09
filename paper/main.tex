@@ -116,10 +116,12 @@ eigenspectra by the inverse matrix square root of $\Sb(f_j)$:
   \epsb_m(f_j) = \Sb(f_j)^{-1/2}\, \Jb_m(f_j).
 \end{equation}
 The matrix root is computed from the Hermitian eigendecomposition; eigenvalues
-are floored at $10^{-12}$ to ensure numerical invertibility. The pooled
+are floored at $10^{-12}$ to ensure numerical invertibility. When
+$\Sb(f_j)$ is full rank and no eigenvalue flooring is active, the pooled
 residuals satisfy
 $\frac{1}{M}\sum_{m=1}^{M} \epsb_m(f_j) \epsb_m(f_j)^{H} = \mathbf{I}$
-identically at every frequency.
+identically at every frequency; for rank-deficient spectra the same operation
+acts on the numerically supported subspace.
 
 Following \cite{kim2018mfdb}, residuals are pooled across frequencies and
 tapers, standardized to zero mean and unit variance, and resampled with
