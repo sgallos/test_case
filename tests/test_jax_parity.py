@@ -94,6 +94,30 @@ def test_high_level_coherence_shape_and_range(
     assert (lower <= upper).all()
 
 
+def test_high_level_coherence_rejects_invalid_alpha(
+    var1_signals: tuple[np.ndarray, np.ndarray],
+) -> None:
+    x, y = var1_signals
+    with pytest.raises(ValueError, match="alpha must be in"):
+        jax_core.mfdb_coherence(
+            jnp.asarray(x),
+            jnp.asarray(y),
+            fs=1.0,
+            key=jax.random.PRNGKey(0),
+            alpha=1.5,
+        )
+
+
+def test_high_level_spectrum_rejects_invalid_n_iterations(ar6_signal: np.ndarray) -> None:
+    with pytest.raises(ValueError, match="n_iterations must be >= 1"):
+        jax_core.mfdb_spectrum(
+            jnp.asarray(ar6_signal),
+            fs=1.0,
+            key=jax.random.PRNGKey(0),
+            n_iterations=0,
+        )
+
+
 def test_high_level_coherence_distribution_matches_numpy(
     var1_signals: tuple[np.ndarray, np.ndarray],
 ) -> None:

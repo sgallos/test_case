@@ -38,6 +38,11 @@ def test_jackknife_rejects_single_taper(ar6_signal: np.ndarray) -> None:
         jackknife_spectrum(ar6_signal, fs=1.0, n_tapers=1)
 
 
+def test_jackknife_rejects_invalid_alpha(ar6_signal: np.ndarray) -> None:
+    with pytest.raises(ValueError, match="alpha must be in"):
+        jackknife_spectrum(ar6_signal, fs=1.0, alpha=1.5)
+
+
 def test_jackknife_no_bootstrap_samples(ar6_signal: np.ndarray) -> None:
     res = jackknife_spectrum(ar6_signal, fs=1.0)
     assert res.bootstrap_samples is None

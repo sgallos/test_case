@@ -365,6 +365,7 @@ def bootstrap_eigenspectra(
         Bootstrap eigenspectra. Shape
         ``(n_iterations, n_frequencies, n_tapers, n_signals)``.
     """
+    _validate_n_iterations(n_iterations)
     n_frequencies, n_tapers, n_signals = standardized_residuals.shape
 
     flat = standardized_residuals.reshape(-1, n_signals)  # pooled across (freq, taper)
@@ -445,6 +446,8 @@ def mfdb_spectrum(
         Spectrum point estimate and bootstrap confidence interval at each
         frequency.
     """
+    _validate_n_iterations(n_iterations)
+    _validate_alpha(alpha)
     generator = _as_generator(rng)
     frequencies, eigenspectra = multitaper_eigenspectra(
         signal,
@@ -518,6 +521,8 @@ def mfdb_coherence(
     ValueError
         If the two signals do not have identical shape.
     """
+    _validate_n_iterations(n_iterations)
+    _validate_alpha(alpha)
     if signal_x.shape != signal_y.shape:
         raise ValueError(
             "signal_x and signal_y must have identical shape, got "
@@ -552,6 +557,18 @@ def mfdb_coherence(
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
+
+def _validate_n_iterations(n_iterations: int) -> None:
+    """Validate the requested number of bootstrap replicates."""
+    if n_iterations < 1:
+        raise ValueError(f"n_iterations must be >= 1, got {n_iterations}.")
+
+
+def _validate_alpha(alpha: float) -> None:
+    """Validate a two-sided confidence-interval significance level."""
+    if not 0.0 < alpha < 1.0:
+        raise ValueError(f"alpha must be in the open interval (0, 1), got {alpha}.")
 
 
 def _coherence_from_csm(csm: NDArray[np.complexfloating]) -> NDArray[np.floating]:

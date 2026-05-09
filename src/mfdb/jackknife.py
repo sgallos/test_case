@@ -67,6 +67,9 @@ def jackknife_spectrum(
         jackknife confidence interval at each frequency. The
         ``bootstrap_samples`` field is unused (set to ``None``).
     """
+    if not 0.0 < alpha < 1.0:
+        raise ValueError(f"alpha must be in the open interval (0, 1), got {alpha}.")
+
     frequencies, eigenspectra = multitaper_eigenspectra(
         signal,
         fs=fs,

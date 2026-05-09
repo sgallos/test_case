@@ -191,3 +191,14 @@ class TestHighLevel:
         result = mfdb_spectrum(ar6_signal, fs=1.0, n_iterations=100, rng=42, return_samples=True)
         assert result.bootstrap_samples is not None
         assert result.bootstrap_samples.shape == (100, result.frequencies.shape[0])
+
+    def test_mfdb_spectrum_rejects_invalid_n_iterations(self, ar6_signal: np.ndarray) -> None:
+        with pytest.raises(ValueError, match="n_iterations must be >= 1"):
+            mfdb_spectrum(ar6_signal, fs=1.0, n_iterations=0, rng=42)
+
+    def test_mfdb_coherence_rejects_invalid_alpha(
+        self, var1_signals: tuple[np.ndarray, np.ndarray]
+    ) -> None:
+        x, y = var1_signals
+        with pytest.raises(ValueError, match="alpha must be in"):
+            mfdb_coherence(x, y, fs=1.0, alpha=1.5, rng=42)
