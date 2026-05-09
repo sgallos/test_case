@@ -142,7 +142,14 @@ def main() -> None:
     ax_coh.set_xticks(np.linspace(XLIM_HZ[0], XLIM_HZ[1], 4))
     ax_coh.set_xlabel("Frequency (cycles/sample)")
     ax_coh.set_ylabel("Coherence")
-    ax_coh.legend(frameon=False, loc="lower left", fontsize=6)
+    ax_coh.legend(
+        frameon=True,
+        facecolor="white",
+        edgecolor="none",
+        framealpha=0.88,
+        loc="lower left",
+        fontsize=6,
+    )
     label_y = (0.96, 0.86, 0.96)
     for f0, rho, y_pos in zip(peak_freqs, BAND_CORRELATIONS, label_y, strict=True):
         ax_coh.axvline(f0, color=OKABE_ITO["bluish_green"], linestyle=":", linewidth=0.5)

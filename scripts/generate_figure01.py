@@ -125,9 +125,9 @@ def main() -> None:
     fig, (ax, ax_cov) = plt.subplots(
         2,
         1,
-        figsize=(3.5, 3.35),
+        figsize=(3.5, 3.55),
         sharex=True,
-        gridspec_kw={"height_ratios": [2.2, 1.0], "hspace": 0.08},
+        gridspec_kw={"height_ratios": [2.2, 1.0], "hspace": 0.22},
     )
     ax.fill_between(
         result.frequencies,
@@ -170,7 +170,14 @@ def main() -> None:
             color=OKABE_ITO["bluish_green"],
         )
         ax_cov.axvline(f0, color=OKABE_ITO["bluish_green"], linestyle=":", linewidth=0.5)
-    ax.legend(frameon=False, loc="lower left", fontsize=6)
+    ax.legend(
+        frameon=True,
+        facecolor="white",
+        edgecolor="none",
+        framealpha=0.88,
+        loc="lower left",
+        fontsize=6,
+    )
     ax.set_xlim(*XLIM_HZ)
     ax.set_ylim(0.0, 1.02)
     ax.set_ylabel("Coherence")
