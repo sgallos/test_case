@@ -26,10 +26,11 @@ A single realization of length $N=1024$ from
               + v_t,
 \end{align}
 $v_t \sim \mathcal{N}(0,1)$, was processed with $M=4$ DPSS tapers
-($NW=4$). Fig.~\ref{fig:s1} shows the multitaper estimate, the analytic
-ground truth, and 95\% CIs from MFDB ($B=2000$) and the multitaper
-jackknife of Thomson \& Chave \cite{thomson1991jackknife}. Consistent with
-the original report, MFDB CIs are visibly narrower than the jackknife.
+($NW=4$). The multitaper estimate, the analytic ground truth, and 95\%
+CIs from MFDB ($B=2000$) and the multitaper jackknife of Thomson \&
+Chave \cite{thomson1991jackknife} are overlaid in Fig.~\ref{fig:s1}.
+Consistent with the original report, MFDB CIs are visibly narrower
+than the jackknife.
 
 \begin{figure}[t]
   \centering
@@ -74,13 +75,13 @@ principal lever for recovering nominal coverage.
 We verify two properties of the three-rhythm bivariate construction
 (\S III of the main text) on a single long realization
 ($N = 32{,}768$ samples, $NW = 8$, $M = 15$ tapers).
-Fig.~\ref{fig:s3}(a) overlays the analytic AR(6) spectrum, the analytic
-sum-of-AR(2) spectrum from the tuned variances, and the empirical
-multitaper estimate of $S_{XX}$; the three curves match within $2\%$ at
-each AR(2) peak. Fig.~\ref{fig:s3}(b) overlays the analytic coherence
-$C_{XY}(f)$ and the empirical multitaper coherence; the empirical curve
-tracks the analytic profile, including the sharp transitions among the
-weakly coherent, independent, and strongly coherent bands.
+The analytic AR(6) spectrum, the analytic sum-of-AR(2) spectrum from
+the tuned variances, and the empirical multitaper estimate of $S_{XX}$
+are overlaid in Fig.~\ref{fig:s3}(a); the three curves match within
+$2\%$ at each AR(2) peak. The analytic coherence $C_{XY}(f)$ tracks
+the empirical multitaper coherence (Fig.~\ref{fig:s3}(b)), including
+the sharp transitions among the weakly coherent, independent, and
+strongly coherent bands.
 
 \begin{figure}[t]
   \centering

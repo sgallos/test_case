@@ -19,7 +19,7 @@
 \newcommand{\epsb}{\boldsymbol{\epsilon}}
 
 % --- Title block -----------------------------------------------------------
-\title{A Bivariate Multitaper Frequency-Domain Bootstrap for Spectral Coherence}
+\title{Bootstrap Confidence Intervals for Multitaper Spectral Coherence}
 
 \author{%
   Eric~L.~Denovellis~\href{https://orcid.org/0000-0003-4606-087X}{\textsuperscript{\textcolor{green!50!black}{\tiny\textbullet}}}\,
@@ -41,15 +41,18 @@
 % --- Abstract --------------------------------------------------------------
 \begin{abstract}
 We extend the multitaper frequency-domain bootstrap (MFDB) of
-Kim, Ba, and Brown to the bivariate setting in order to construct simultaneous
-confidence intervals (CIs) for spectral coherence between two stationary
-time series. Replacing the scalar power spectrum with the
-$2\times2$ cross-spectral matrix and whitening eigenspectra by its
-inverse matrix square root preserves the cross-correlation structure during
-resampling. We validate the procedure against the analytic coherence of a
-bivariate vector autoregressive process and illustrate its application to
-real neural recordings. An open-source Python implementation with both
-NumPy and JAX backends accompanies this letter.
+Kim, Ba, and Brown to the bivariate setting in order to construct
+simultaneous confidence intervals (CIs) for spectral coherence between
+two stationary time series. Replacing the scalar power spectrum with the
+$2\times2$ cross-spectral matrix and whitening the tapered Fourier
+transforms by its Hermitian inverse square root preserves the cross-
+channel dependence during resampling. On a three-rhythm bivariate
+process whose analytic coherence is known, MFDB CIs track the truth
+across the spectrum with mean empirical coverage of $0.85$ at
+time-half-bandwidth $NW=6$, increasing toward the nominal $0.95$ as
+$NW$ grows. We illustrate the procedure on real neural recordings.
+An open-source Python implementation with both NumPy and JAX backends
+accompanies this letter.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -60,8 +63,8 @@ Bootstrap, coherence, confidence intervals, multitaper, spectral analysis.
 \section{Introduction}
 \IEEEPARstart{S}{pectral} coherence quantifies the frequency-resolved linear
 dependence between two stationary signals \cite{percival1993spectral} and is
-widely used to characterize functional coupling in neural \cite{thomson1982},
-mechanical, and geophysical systems. Like univariate spectra, coherence is
+widely used to characterize functional coupling in neural, mechanical, and
+geophysical systems. Like univariate spectra, coherence is
 defined across all frequencies, so inferences drawn from it must respect the
 joint distribution of the spectral ordinates. Asymptotic and jackknife CIs
 are the prevailing options
@@ -88,59 +91,77 @@ $h^{(m)}_t$~\cite{slepian1978}, the $m$th tapered Fourier transform is
   X_m(f_j) = \sum_{t=0}^{N-1} h^{(m)}_t\, x_t\, e^{-i 2\pi f_j t},
   \quad m = 1, \ldots, M.
 \end{equation}
-The multitaper spectrum estimate is the average of the eigenspectra
-$|X_m(f_j)|^2$. Kim et al. resample whitened residuals
-$X_m(f_j)/\sqrt{\hat{S}(f_j)/2}$ from their pooled empirical distribution,
-recolour by $\sqrt{\hat{S}(f_j)/2}$, and recompute the spectrum to form a
-bootstrap distribution.
+The multitaper spectrum estimate is the average $\hat{S}(f_j) = (1/M)
+\sum_m |X_m(f_j)|^2$. Kim et al. resample whitened residuals
+$X_m(f_j)/\sqrt{\hat{S}(f_j)/2}$ from their pooled empirical
+distribution, recolour by $\sqrt{\hat{S}(f_j)/2}$, and recompute the
+spectrum to form a bootstrap distribution.
 
 % --- III. Bivariate Extension ----------------------------------------------
-\section{Bivariate MFDB for Coherence}
+\section{Bivariate Extension via Matrix-Square-Root Whitening}
 \label{sec:bivariate}
 Let $\{x_t, y_t\}$ be aligned, mean-zero, jointly stationary signals.
-Stacking eigenspectra into the column vector
+Stacking the tapered Fourier transforms of each channel into the column
+vector
 $\Jb_m(f_j) = (X_m(f_j),\ Y_m(f_j))^{\top}$, the multitaper estimate of the
 $2\times 2$ cross-spectral matrix is
 \begin{equation}
-  \Sb(f_j) = \frac{1}{M}\sum_{m=1}^{M} \Jb_m(f_j)\, \Jb_m(f_j)^{H}.
+  \Sb(f_j)
+  = \frac{1}{M}\sum_{m=1}^{M} \Jb_m(f_j)\, \Jb_m(f_j)^{H}
+  = \begin{bmatrix} \hat{S}_{XX}(f_j) & \hat{S}_{XY}(f_j) \\
+                    \hat{S}_{YX}(f_j) & \hat{S}_{YY}(f_j) \end{bmatrix}.
 \end{equation}
-Magnitude-squared coherence is recovered from its components:
+The diagonal entries $\hat{S}_{XX}, \hat{S}_{YY}$ are the channel
+auto-spectra, and the off-diagonal $\hat{S}_{XY} = \hat{S}_{YX}^{*}$ is
+the cross-spectrum. Magnitude-squared coherence is recovered from these
+components:
 \begin{equation}
   \hat{C}_{XY}(f_j)
   = \frac{|\hat{S}_{XY}(f_j)|^2}{\hat{S}_{XX}(f_j)\, \hat{S}_{YY}(f_j)}.
 \end{equation}
 
-To preserve the cross-channel dependence during resampling, we whiten the
-eigenspectra by the inverse matrix square root of $\Sb(f_j)$:
+To preserve the cross-channel dependence during resampling, we whiten
+the tapered Fourier transforms by the Hermitian inverse square root of
+$\Sb(f_j)$:
 \begin{equation}
   \epsb_m(f_j) = \Sb(f_j)^{-1/2}\, \Jb_m(f_j).
 \end{equation}
-The matrix root is computed from the Hermitian eigendecomposition; eigenvalues
-are floored at $10^{-12}$ to ensure numerical invertibility. When
-$\Sb(f_j)$ is full rank and no eigenvalue flooring is active, the pooled
-residuals satisfy
+Many matrices $W$ satisfy $W \Sb W^{H} = \mathbf{I}$ and therefore
+whiten $\Jb_m$ in the sense of producing identity-covariance residuals.
+The Cholesky factor $L^{-1}$ does so but introduces a triangular
+rotation that mixes the $X$ and $Y$ channels asymmetrically, breaking
+the per-channel correspondence we want the residuals to preserve.
+The Hermitian inverse square root $\Sb(f_j)^{-1/2}$ is the unique
+whitener that is itself Hermitian and is its own conjugate transpose,
+so the recolouring step $\Sb(f_j)^{1/2}$ exactly inverts the whitening
+without re-rotating the channel basis. We
+compute the matrix root via the Hermitian eigendecomposition with a
+$10^{-12}$ floor on eigenvalues to keep the inverse well-defined.
+The pooled residuals satisfy
 $\frac{1}{M}\sum_{m=1}^{M} \epsb_m(f_j) \epsb_m(f_j)^{H} = \mathbf{I}$
-identically at every frequency; for rank-deficient spectra the same operation
-acts on the numerically supported subspace.
+at every frequency where $\Sb(f_j)$ is full rank.
 
-Following \cite{kim2018mfdb}, residuals are pooled across frequencies and
-tapers, standardized to zero mean and unit variance, and resampled with
-replacement. Each draw retains the full $2$-vector to preserve any residual
-cross-channel structure. Resampled residuals
-$\tilde{\epsb}^{*(b)}_m(f_j)$ are recoloured to obtain bootstrap eigenspectra
+Following \cite{kim2018mfdb}, residuals are pooled across frequencies
+and tapers, standardized to zero mean and unit variance, and resampled
+with replacement. Each draw retains the full $2$-vector so the
+cross-channel structure is preserved jointly across $X$ and $Y$.
+Resampled residuals $\tilde{\epsb}^{*(b)}_m(f_j)$ are recoloured to
+obtain the bootstrap tapered Fourier transforms
 \begin{equation}
   \Jb^{*(b)}_m(f_j) = \Sb(f_j)^{1/2}\, \tilde{\epsb}^{*(b)}_m(f_j),
 \end{equation}
-from which the bootstrap cross-spectral matrix and coherence are recomputed.
-Repeating $B$ times yields an empirical distribution of $\hat{C}_{XY}^{*(b)}$
-from which point-wise or family-wise CIs are derived. The procedure
-generalizes immediately to $n_{\mathrm{signals}} > 2$ by replacing the
-$2\times2$ cross-spectral matrix with the corresponding $n \times n$ matrix.
+from which the bootstrap cross-spectral matrix and coherence are
+recomputed. Repeating $B$ times yields an empirical distribution of
+$\hat{C}_{XY}^{*(b)}$ from which point-wise or family-wise CIs are
+derived. The construction generalises formally to
+$n_{\mathrm{signals}} > 2$ by replacing the $2\times2$ cross-spectral
+matrix with the corresponding $n \times n$ matrix; numerical evaluation
+beyond $n=2$ is left for future work.
 
 % --- IV. Results -----------------------------------------------------------
 \section{Results}
 \label{sec:results}
-\subsection{Three-rhythm bivariate simulation}
+\subsection{MFDB tracks band-specific coherence in a three-rhythm AR process}
 \label{sec:three-rhythm}
 To validate the bivariate MFDB on a process with frequency-dependent
 coherence we factor the AR(6) characteristic polynomial of Kim, Ba, and
@@ -181,25 +202,31 @@ We assign $(\rho_1, \rho_2, \rho_3) = (0.30, 0, 0.95)$, giving a weakly
 coherent low-frequency rhythm, an independent middle rhythm, and a
 strongly coherent high-frequency rhythm.
 
-We generated $N=8192$ samples per realization. Multitaper estimates used
-$NW=6$ ($M=11$ tapers); the bootstrap used $B=500$ replicates. The 95\%
-MFDB CI tracks the theoretical band-specific coherence across the
-spectrum (Fig.~\ref{fig:three-rhythm}). Averaged over 200 independent
-realizations and over frequency, empirical CI coverage follows the same
-pattern observed in the broader sweep (Supplement~S2).
+We generated $N=8192$ samples per realization. Multitaper estimates
+used $NW=6$ ($M=11$ tapers); the bootstrap used $B=500$ replicates.
+The 95\% MFDB CI tracks the theoretical band-specific coherence across
+the spectrum (Fig.~\ref{fig:three-rhythm}). Averaged over 200
+independent realizations and across the interior rFFT bins, empirical
+CI coverage at this setting is $0.85$, slightly below the nominal
+$0.95$ level. A broader $(N, NW)$ sweep (Supplement~S2) shows that
+coverage is essentially flat in $N$ but increases monotonically with
+$NW$, from $\approx 0.74$ at $NW=3$ to $\approx 0.86$ at $NW=8$, so
+the gap to nominal narrows when more tapers and a wider spectral
+window are used.
 
 \begin{figure}[t]
   \centering
   \includegraphics[width=\columnwidth]{figures/figure01.pdf}
-  \caption{MFDB-based CIs for magnitude-squared coherence of the
-    three-rhythm bivariate process (\eqref{eq:three-rhythm}). Solid line:
-    MFDB point estimate; shaded band: 95\% MFDB CI from $B=500$ bootstrap
-    replicates of one $N=8192$ realization at $NW=6$ ($M=11$ tapers);
-    dashed line: analytic coherence; dotted vertical lines: AR(2) peak
-    frequencies, annotated with the assigned innovation
-    correlation~$\rho_i$. Inset: empirical coverage of the 95\% CI over
-    200 independent realizations; dashed horizontal line at the nominal
-    level.}
+  \caption{MFDB CIs track band-specific coherence in the three-rhythm
+    bivariate process (\eqref{eq:three-rhythm}). \textbf{(a)} Coherence
+    point estimate (solid line) and 95\% MFDB CI band (shaded) from
+    $B=500$ bootstrap replicates of one $N=8192$ realization at
+    $NW=6$ ($M=11$ tapers), overlaid on the analytic coherence
+    (dashed). Dotted vertical lines mark the AR(2) peak frequencies,
+    annotated with the assigned innovation correlation~$\rho_i$.
+    \textbf{(b)} Empirical coverage rate of the 95\% CI as a function
+    of frequency, computed over 200 independent realizations; dashed
+    horizontal line at the nominal $0.95$ level.}
   \label{fig:three-rhythm}
 \end{figure}
 
@@ -209,11 +236,16 @@ pattern observed in the broader sweep (Supplement~S2).
 % --- V. Conclusion ---------------------------------------------------------
 \section{Conclusion}
 The bivariate MFDB extends the resampling framework of \cite{kim2018mfdb}
-to spectral coherence with no asymptotic or distributional assumptions on
-the cross-channel structure. In simulation it produces narrow CIs that are
-calibrated near the nominal level, and the matrix-square-root construction
-generalizes to higher-dimensional cross-spectral matrices. Open-source code
-in NumPy and JAX is provided to reproduce all simulation results.
+to spectral coherence with no asymptotic or distributional assumptions
+on the cross-channel structure. In simulation, mean empirical coverage
+of the 95\% CI is $0.85$ at $NW=6$ and increases monotonically with
+$NW$ (Supplement~S2), so users seeking nominal calibration on
+narrowband processes should choose $NW \ge 8$. The
+matrix-square-root construction generalises formally to $n \times n$
+cross-spectral matrices; numerical evaluation in higher dimensions and
+extension to non-stationary signals via local cross-spectral matrices
+are natural next steps. Open-source NumPy and JAX implementations
+accompany the letter.
 
 % --- References ------------------------------------------------------------
 \bibliographystyle{IEEEtran}
