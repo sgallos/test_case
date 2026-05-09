@@ -127,27 +127,58 @@ def main() -> None:
         ax_psd.axvline(f0, color=OKABE_ITO["bluish_green"], linestyle=":", linewidth=0.5)
     ax_psd.set_title("(a) Power spectrum", fontsize=8, loc="left")
 
+    # Annotate the valley disagreement: between peaks, the multitaper estimate
+    # floors at ~10^{-1} due to spectral leakage while the analytic AR(6)
+    # spectrum drops several orders of magnitude. Note the limitation so
+    # readers do not mistake the leakage floor for the analytic floor.
+    ax_psd.annotate(
+        "Multitaper floor\nreflects leakage",
+        xy=(0.225, 1.0),
+        xycoords=("data", "data"),
+        xytext=(0.215, 1e-3),
+        textcoords=("data", "data"),
+        fontsize=5.5,
+        color=OKABE_ITO["black"],
+        ha="left",
+        arrowprops={
+            "arrowstyle": "-",
+            "color": OKABE_ITO["black"],
+            "lw": 0.4,
+            "alpha": 0.6,
+        },
+    )
+
     # --- (b) coherence overlay --------------------------------------------
+    # Lower the empirical-trace alpha so the analytic curve dominates the eye
+    # in the noisy weak-coherence region (rho=0.30 at f~0.05).
     ax_coh.plot(
         frequencies,
         coh_emp,
         color=OKABE_ITO["blue"],
-        linewidth=0.45,
-        alpha=0.55,
+        linewidth=0.4,
+        alpha=0.30,
         label="Multitaper $\\hat{C}_{XY}$",
     )
-    ax_coh.plot(frequencies, coh_three, color=OKABE_ITO["black"], label="Three-rhythm (analytic)")
+    ax_coh.plot(
+        frequencies,
+        coh_three,
+        color=OKABE_ITO["black"],
+        linewidth=1.1,
+        label="Three-rhythm (analytic)",
+    )
     ax_coh.set_xlim(*XLIM_HZ)
     ax_coh.set_ylim(0.0, 1.0)
     ax_coh.set_xticks(np.linspace(XLIM_HZ[0], XLIM_HZ[1], 4))
     ax_coh.set_xlabel("Frequency (cycles/sample)")
     ax_coh.set_ylabel("Coherence")
+    # Move legend to the upper-right shoulder of the high-coherence peak so it
+    # clears the noisy low-frequency region where rho=0.30 lives.
     ax_coh.legend(
         frameon=True,
         facecolor="white",
         edgecolor="none",
-        framealpha=0.88,
-        loc="lower left",
+        framealpha=0.92,
+        loc="upper right",
         fontsize=6,
     )
     label_y = (0.96, 0.86, 0.96)

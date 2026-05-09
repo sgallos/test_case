@@ -108,6 +108,57 @@ def main() -> None:
     ax.set_ylabel("Power")
     ax.legend(frameon=False, loc="lower left", fontsize=6, ncols=1)
 
+    # Inset zoomed at the highest-power peak (f ~ 0.05) so the relative width
+    # of the MFDB and jackknife CIs is visible where the reader's eye lands.
+    inset_xlim = (0.030, 0.075)
+    in_window = (mfdb_result.frequencies >= inset_xlim[0]) & (
+        mfdb_result.frequencies <= inset_xlim[1]
+    )
+    inset_ymin = max(
+        float(min(mfdb_result.ci_lower[in_window].min(), jack_result.ci_lower[in_window].min())),
+        1.0,
+    )
+    inset_ymax = float(
+        max(mfdb_result.ci_upper[in_window].max(), jack_result.ci_upper[in_window].max())
+    )
+
+    inset = ax.inset_axes((0.59, 0.55, 0.36, 0.40))
+    inset.fill_between(
+        mfdb_result.frequencies,
+        mfdb_result.ci_lower,
+        mfdb_result.ci_upper,
+        color=OKABE_ITO["sky_blue"],
+        alpha=0.32,
+        linewidth=0,
+    )
+    inset.fill_between(
+        jack_result.frequencies,
+        jack_result.ci_lower,
+        jack_result.ci_upper,
+        color=OKABE_ITO["orange"],
+        alpha=0.22,
+        linewidth=0,
+    )
+    inset.plot(
+        mfdb_result.frequencies,
+        mfdb_result.point_estimate,
+        color=OKABE_ITO["black"],
+        linewidth=0.7,
+    )
+    inset.plot(
+        mfdb_result.frequencies,
+        truth,
+        color=OKABE_ITO["bluish_green"],
+        linestyle="--",
+        linewidth=0.9,
+    )
+    inset.set_yscale("log")
+    inset.set_xlim(*inset_xlim)
+    inset.set_ylim(inset_ymin * 0.7, inset_ymax * 1.5)
+    inset.tick_params(labelsize=5.5, pad=1.5)
+    inset.set_title("Peak at $f \\approx 0.05$", fontsize=6, pad=2)
+    ax.indicate_inset_zoom(inset, edgecolor=OKABE_ITO["black"], alpha=0.4, linewidth=0.5)
+
     pdf_path = output_dir / "figureS1.pdf"
     png_path = output_dir / "figureS1.png"
     fig.savefig(pdf_path)
@@ -116,9 +167,16 @@ def main() -> None:
 
     width_mfdb = float((mfdb_result.ci_upper - mfdb_result.ci_lower).mean())
     width_jack = float((jack_result.ci_upper - jack_result.ci_lower).mean())
+    log_width_ratio = float(
+        (
+            (jack_result.ci_upper - jack_result.ci_lower)
+            / (mfdb_result.ci_upper - mfdb_result.ci_lower)
+        ).mean()
+    )
     print(f"Saved {pdf_path}")
     print(f"Saved {png_path}")
     print(f"Mean MFDB CI width: {width_mfdb:.3e}; jackknife CI width: {width_jack:.3e}")
+    print(f"Mean jackknife/MFDB CI-width ratio: {log_width_ratio:.2f}")
 
 
 if __name__ == "__main__":
