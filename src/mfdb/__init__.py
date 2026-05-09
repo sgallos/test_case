@@ -1,0 +1,54 @@
+"""Multitaper Frequency-Domain Bootstrap for spectral analysis.
+
+This package implements the MFDB procedure of Kim, Ba & Brown (2018) and the
+bivariate extension to spectral coherence developed in this work. The default
+import surface exposes pure-NumPy routines from :mod:`mfdb.core`, plus the
+jackknife baseline from :mod:`mfdb.jackknife`. Submodules
+:mod:`mfdb.simulation`, :mod:`mfdb.plotting`, and :mod:`mfdb.jax_backend`
+must be imported explicitly.
+
+Examples
+--------
+>>> import numpy as np
+>>> from mfdb import mfdb_coherence
+>>> rng = np.random.default_rng(0)
+>>> x = rng.standard_normal(1024)
+>>> y = 0.6 * x + rng.standard_normal(1024)
+>>> result = mfdb_coherence(x, y, fs=1.0, n_iterations=200, rng=42)
+>>> result.frequencies.shape, result.point_estimate.shape
+((513,), (513,))
+"""
+
+from importlib.metadata import PackageNotFoundError, version
+
+from .core import (
+    MFDBResult,
+    bootstrap_eigenspectra,
+    cross_spectral_matrix,
+    matrix_fractional_power,
+    mfdb_coherence,
+    mfdb_spectrum,
+    multitaper_eigenspectra,
+    standardize_residuals,
+    whiten_eigenspectra,
+)
+from .jackknife import jackknife_spectrum
+
+try:
+    __version__: str = version("mfdb")
+except PackageNotFoundError:  # package not installed (e.g. running from source tree)
+    __version__ = "0.0.0+unknown"
+
+__all__ = [
+    "MFDBResult",
+    "__version__",
+    "bootstrap_eigenspectra",
+    "cross_spectral_matrix",
+    "jackknife_spectrum",
+    "matrix_fractional_power",
+    "mfdb_coherence",
+    "mfdb_spectrum",
+    "multitaper_eigenspectra",
+    "standardize_residuals",
+    "whiten_eigenspectra",
+]

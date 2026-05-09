@@ -1,0 +1,593 @@
+"""Multitaper Frequency-Domain Bootstrap (MFDB) for spectral analysis.
+
+This module implements the MFDB procedure of Kim, Ba & Brown (2018) [1]_ and
+its bivariate extension to spectral coherence developed in this work. All
+routines are pure NumPy; an optional JAX mirror lives in
+:mod:`mfdb.jax_backend`.
+
+The procedure has three stages:
+
+1. **Multitaper eigenspectra** -- tapered Fourier transforms via DPSS sequences.
+2. **Whitened residuals** -- the cross-spectral matrix is estimated, raised to
+   its inverse square root, and applied to the eigenspectra; pooled residuals
+   are then standardized.
+3. **Bootstrap resampling** -- residuals are resampled with replacement and
+   recoloured by the matrix square root of the original cross-spectral matrix,
+   from which the spectrum or coherence is recomputed on each replicate.
+
+References
+----------
+.. [1] Kim, S.-E., Ba, D., & Brown, E. N. (2018). A Multitaper Frequency-Domain
+       Bootstrap Method. *IEEE Signal Processing Letters*, 25(12), 1805-1809.
+       :doi:`10.1109/lsp.2018.2876606`.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Generic, TypeVar
+
+import numpy as np
+from numpy.typing import NDArray
+from scipy.signal.windows import dpss
+
+from ._random_utils import as_generator as _as_generator
+
+ArrayT = TypeVar("ArrayT", bound=Any)
+"""Array element type for :class:`MFDBResult`.
+
+Bound to :class:`Any` so the dataclass admits both
+:class:`numpy.ndarray` (default backend) and :class:`jax.Array` (optional
+JAX backend) without forcing a runtime dependency on JAX.
+"""
+
+__all__ = [
+    "MFDBResult",
+    "bootstrap_eigenspectra",
+    "cross_spectral_matrix",
+    "matrix_fractional_power",
+    "mfdb_coherence",
+    "mfdb_spectrum",
+    "multitaper_eigenspectra",
+    "standardize_residuals",
+    "whiten_eigenspectra",
+]
+
+
+_EIGENVALUE_FLOOR: float = 1e-12
+"""Floor applied to eigenvalues during fractional-power eigendecomposition.
+
+Guards against division by zero when the cross-spectral matrix is rank
+deficient (e.g. perfectly coherent signals).
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class MFDBResult(Generic[ArrayT]):
+    """Point estimate and bootstrap confidence interval over frequency.
+
+    Generic over the array type ``ArrayT`` so the same dataclass holds
+    :class:`numpy.ndarray` outputs from :mod:`mfdb.core` and
+    :class:`jax.Array` outputs from :mod:`mfdb.jax_backend`.
+
+    Parameters
+    ----------
+    frequencies : ArrayT
+        Frequencies at which the estimate is evaluated. Shape ``(n_frequencies,)``.
+    point_estimate : ArrayT
+        Point estimate (spectrum or magnitude-squared coherence). Shape
+        ``(n_frequencies,)``.
+    ci_lower : ArrayT
+        Lower bound of the bootstrap confidence interval. Shape
+        ``(n_frequencies,)``.
+    ci_upper : ArrayT
+        Upper bound of the bootstrap confidence interval. Shape
+        ``(n_frequencies,)``.
+    alpha : float
+        Significance level used to compute the bounds (e.g. ``0.05`` for 95% CI).
+    bootstrap_samples : ArrayT or None
+        Stacked bootstrap replicates. Shape ``(n_iterations, n_frequencies)``.
+        ``None`` if not retained.
+    """
+
+    frequencies: ArrayT
+    point_estimate: ArrayT
+    ci_lower: ArrayT
+    ci_upper: ArrayT
+    alpha: float
+    bootstrap_samples: ArrayT | None = None
+
+
+# ---------------------------------------------------------------------------
+# Stage 1 -- multitaper eigenspectra
+# ---------------------------------------------------------------------------
+
+
+def multitaper_eigenspectra(
+    signals: NDArray[np.floating],
+    *,
+    fs: float,
+    time_half_bandwidth: float = 4.0,
+    n_tapers: int | None = None,
+) -> tuple[NDArray[np.floating], NDArray[np.complexfloating]]:
+    r"""Compute multitaper eigenspectra of one or more aligned real signals.
+
+    Each signal is multiplied by ``n_tapers`` orthonormal DPSS (Slepian) tapers
+    [1]_ and Fourier transformed via :func:`numpy.fft.rfft`. Returned
+    eigenspectra correspond to the non-negative frequencies only.
+
+    Parameters
+    ----------
+    signals : NDArray[np.floating]
+        Real-valued time-domain signals. Shape ``(n_time,)`` for a single
+        signal, or ``(n_signals, n_time)`` for multiple aligned signals.
+    fs : float
+        Sampling rate in Hz.
+    time_half_bandwidth : float, optional
+        Time-half-bandwidth product :math:`NW`. Default ``4.0``.
+    n_tapers : int, optional
+        Number of DPSS tapers to apply. Must satisfy
+        :math:`n\_tapers < 2 NW`. Defaults to
+        :math:`\lfloor 2 NW \rfloor - 1`.
+
+    Returns
+    -------
+    frequencies : NDArray[np.floating]
+        Non-negative frequencies in Hz. Shape ``(n_frequencies,)`` with
+        ``n_frequencies = n_time // 2 + 1``.
+    eigenspectra : NDArray[np.complexfloating]
+        Tapered Fourier transforms. Shape ``(n_signals, n_tapers,
+        n_frequencies)``. A leading singleton signal axis is always present,
+        even for 1-D inputs.
+
+    Raises
+    ------
+    ValueError
+        If ``signals`` is not 1-D or 2-D, or if ``n_tapers`` is out of range.
+
+    References
+    ----------
+    .. [1] Slepian, D. (1978). Prolate spheroidal wave functions, Fourier
+           analysis, and uncertainty -- V: The discrete case. *Bell System
+           Technical Journal*, 57(5), 1371-1430.
+    """
+    if signals.ndim == 1:
+        signals = signals[np.newaxis, :]
+    elif signals.ndim != 2:
+        raise ValueError(
+            f"signals must be 1-D or 2-D, got {signals.ndim}-D array of shape {signals.shape}."
+        )
+
+    n_time = signals.shape[1]
+
+    if n_tapers is None:
+        n_tapers = int(2 * time_half_bandwidth) - 1
+    if n_tapers < 1:
+        raise ValueError(f"n_tapers must be >= 1, got {n_tapers}.")
+    if n_tapers >= 2 * time_half_bandwidth:
+        raise ValueError(
+            f"n_tapers ({n_tapers}) must be strictly less than "
+            f"2 * time_half_bandwidth ({2 * time_half_bandwidth}) for unbiased "
+            "multitaper estimation."
+        )
+
+    tapers = dpss(n_time, time_half_bandwidth, n_tapers)  # (n_tapers, n_time)
+
+    # (n_signals, 1, n_time) * (1, n_tapers, n_time) -> (n_signals, n_tapers, n_time)
+    tapered = signals[:, np.newaxis, :] * tapers[np.newaxis, :, :]
+    eigenspectra = np.fft.rfft(tapered, axis=-1)
+    frequencies = np.fft.rfftfreq(n_time, d=1.0 / fs)
+    return frequencies, eigenspectra
+
+
+# ---------------------------------------------------------------------------
+# Stage 2 -- cross-spectral matrix and whitening
+# ---------------------------------------------------------------------------
+
+
+def cross_spectral_matrix(
+    eigenspectra: NDArray[np.complexfloating],
+) -> NDArray[np.complexfloating]:
+    r"""Estimate the cross-spectral matrix from multitaper eigenspectra.
+
+    Parameters
+    ----------
+    eigenspectra : NDArray[np.complexfloating]
+        Tapered Fourier transforms. Shape ``(n_signals, n_tapers, n_frequencies)``.
+
+    Returns
+    -------
+    NDArray[np.complexfloating]
+        Hermitian cross-spectral matrices. Shape ``(n_frequencies, n_signals,
+        n_signals)``. Entry :math:`(i, j)` at frequency :math:`f_k` is
+
+        .. math::
+
+            \hat{S}_{ij}(f_k) = \frac{1}{M}
+                \sum_{m=1}^{M} J_{m}^{i}(f_k)\, J_{m}^{j}(f_k)^{*} .
+    """
+    n_tapers = eigenspectra.shape[1]
+    # Transpose to (n_frequencies, n_signals, n_tapers) so the contraction
+    # axis (tapers) is innermost for matmul.
+    j = np.transpose(eigenspectra, (2, 0, 1))
+    j_h = np.conj(np.swapaxes(j, -1, -2))  # (n_frequencies, n_tapers, n_signals)
+    return (j @ j_h) / n_tapers
+
+
+def matrix_fractional_power(
+    matrices: NDArray[np.complexfloating],
+    power: float,
+    *,
+    eigenvalue_floor: float = _EIGENVALUE_FLOOR,
+) -> NDArray[np.complexfloating]:
+    r"""Raise a stack of Hermitian matrices to a real fractional power.
+
+    Computed via the Hermitian eigendecomposition. Eigenvalues are floored at
+    ``eigenvalue_floor`` before exponentiation to guard against division by
+    zero in the inverse-square-root case.
+
+    Parameters
+    ----------
+    matrices : NDArray[np.complexfloating]
+        Hermitian matrices. Shape ``(..., n, n)``.
+    power : float
+        Exponent (e.g. ``0.5`` for matrix square root, ``-0.5`` for inverse
+        square root).
+    eigenvalue_floor : float, optional
+        Lower clamp applied to eigenvalues. Default ``1e-12``.
+
+    Returns
+    -------
+    NDArray[np.complexfloating]
+        :math:`M^{power}`. Same shape as ``matrices``.
+
+    Notes
+    -----
+    For Hermitian :math:`M = U \Lambda U^{H}`,
+
+    .. math::
+
+        M^{p} = U \Lambda^{p} U^{H} ,
+
+    which is itself Hermitian and well-defined for arbitrary real :math:`p`
+    provided all eigenvalues are positive.
+    """
+    eigenvalues, eigenvectors = np.linalg.eigh(matrices)
+    eigenvalues = np.maximum(eigenvalues, eigenvalue_floor)
+
+    n = matrices.shape[-1]
+    # Build a batched diagonal matrix of eigenvalue**power
+    diag_power = (eigenvalues**power)[..., np.newaxis] * np.eye(n)
+
+    eigenvectors_h = np.conj(np.swapaxes(eigenvectors, -1, -2))
+    return eigenvectors @ diag_power @ eigenvectors_h
+
+
+def whiten_eigenspectra(
+    eigenspectra: NDArray[np.complexfloating],
+    csm_inv_sqrt: NDArray[np.complexfloating],
+) -> NDArray[np.complexfloating]:
+    r"""Whiten eigenspectra by the inverse-square-root cross-spectral matrix.
+
+    Parameters
+    ----------
+    eigenspectra : NDArray[np.complexfloating]
+        Tapered Fourier transforms. Shape ``(n_signals, n_tapers, n_frequencies)``.
+    csm_inv_sqrt : NDArray[np.complexfloating]
+        Inverse matrix square root of the cross-spectral matrix. Shape
+        ``(n_frequencies, n_signals, n_signals)``.
+
+    Returns
+    -------
+    NDArray[np.complexfloating]
+        Whitened residuals
+        :math:`\boldsymbol{\epsilon}_{m}(f_j) = \hat{\mathbf{S}}(f_j)^{-1/2}\,
+        \mathbf{J}_{m}(f_j)`. Shape ``(n_frequencies, n_tapers, n_signals)``.
+    """
+    j = np.transpose(eigenspectra, (2, 1, 0))  # (n_frequencies, n_tapers, n_signals)
+    j_vecs = j[..., np.newaxis]  # (n_frequencies, n_tapers, n_signals, 1)
+    csm_expanded = csm_inv_sqrt[:, np.newaxis, :, :]  # broadcast over tapers
+    residuals = csm_expanded @ j_vecs
+    return np.squeeze(residuals, axis=-1)
+
+
+def standardize_residuals(
+    residuals: NDArray[np.complexfloating],
+    *,
+    epsilon: float = _EIGENVALUE_FLOOR,
+) -> NDArray[np.complexfloating]:
+    r"""Pool whitened residuals across frequencies and tapers, then standardize.
+
+    Parameters
+    ----------
+    residuals : NDArray[np.complexfloating]
+        Whitened residuals. Shape ``(n_frequencies, n_tapers, n_signals)``.
+    epsilon : float, optional
+        Constant added to the standard deviation for numerical stability.
+        Default ``1e-12``.
+
+    Returns
+    -------
+    NDArray[np.complexfloating]
+        Standardized residuals with pooled mean :math:`\approx 0` and pooled
+        standard deviation :math:`\approx 1` along each signal channel. Same
+        shape as input.
+
+    Notes
+    -----
+    The standard deviation here is the *complex* std reported by
+    :func:`numpy.std` on a complex array, defined as
+    :math:`\sqrt{\mathbb{E}|z - \bar{z}|^2}`. For a circular complex-normal
+    residual with unit complex variance, the real and imaginary parts each
+    have standard deviation :math:`1/\sqrt{2}` and the magnitudes follow a
+    Rayleigh distribution.
+    """
+    mean = np.mean(residuals, axis=(0, 1), keepdims=True)
+    std = np.std(residuals, axis=(0, 1), keepdims=True)
+    return (residuals - mean) / (std + epsilon)
+
+
+# ---------------------------------------------------------------------------
+# Stage 3 -- bootstrap resampling
+# ---------------------------------------------------------------------------
+
+
+def bootstrap_eigenspectra(
+    rng: np.random.Generator,
+    standardized_residuals: NDArray[np.complexfloating],
+    csm_sqrt: NDArray[np.complexfloating],
+    n_iterations: int,
+) -> NDArray[np.complexfloating]:
+    r"""Resample standardized residuals and recolour to bootstrap eigenspectra.
+
+    Residuals are sampled with replacement from the pooled empirical
+    distribution across (frequency, taper) ordinates. Each draw retains the
+    full ``n_signals``-vector to preserve any residual cross-channel structure.
+    Resampled residuals are multiplied by ``csm_sqrt`` to restore the original
+    cross-spectral structure on each replicate.
+
+    Parameters
+    ----------
+    rng : numpy.random.Generator
+        Random number generator instance.
+    standardized_residuals : NDArray[np.complexfloating]
+        Pooled standardized residuals. Shape
+        ``(n_frequencies, n_tapers, n_signals)``.
+    csm_sqrt : NDArray[np.complexfloating]
+        Matrix square root of the original cross-spectral matrix. Shape
+        ``(n_frequencies, n_signals, n_signals)``.
+    n_iterations : int
+        Number of bootstrap replicates.
+
+    Returns
+    -------
+    NDArray[np.complexfloating]
+        Bootstrap eigenspectra. Shape
+        ``(n_iterations, n_frequencies, n_tapers, n_signals)``.
+    """
+    n_frequencies, n_tapers, n_signals = standardized_residuals.shape
+
+    flat = standardized_residuals.reshape(-1, n_signals)  # pooled across (freq, taper)
+    sampled_idx = rng.integers(
+        low=0,
+        high=flat.shape[0],
+        size=(n_iterations, n_frequencies, n_tapers),
+    )
+    resampled = flat[sampled_idx]  # (n_iterations, n_frequencies, n_tapers, n_signals)
+
+    resampled_vecs = resampled[..., np.newaxis]  # last axis is column-vector
+    csm_expanded = csm_sqrt[np.newaxis, :, np.newaxis, :, :]
+    j_boot = csm_expanded @ resampled_vecs
+    return np.squeeze(j_boot, axis=-1)
+
+
+def _bootstrap_csm(
+    bootstrap_eigs: NDArray[np.complexfloating],
+) -> NDArray[np.complexfloating]:
+    """Compute cross-spectral matrices from bootstrap eigenspectra.
+
+    Parameters
+    ----------
+    bootstrap_eigs : NDArray[np.complexfloating]
+        Shape ``(..., n_tapers, n_signals)``.
+
+    Returns
+    -------
+    NDArray[np.complexfloating]
+        Shape ``(..., n_signals, n_signals)``.
+    """
+    n_tapers = bootstrap_eigs.shape[-2]
+    j = np.swapaxes(bootstrap_eigs, -1, -2)  # (..., n_signals, n_tapers)
+    return (j @ np.conj(bootstrap_eigs)) / n_tapers
+
+
+# ---------------------------------------------------------------------------
+# High-level entry points
+# ---------------------------------------------------------------------------
+
+
+def mfdb_spectrum(
+    signal: NDArray[np.floating],
+    *,
+    fs: float,
+    n_iterations: int = 1000,
+    alpha: float = 0.05,
+    time_half_bandwidth: float = 4.0,
+    n_tapers: int | None = None,
+    rng: np.random.Generator | int | None = None,
+    return_samples: bool = False,
+) -> MFDBResult:
+    r"""Estimate a univariate spectrum with frequency-domain bootstrap CIs.
+
+    Parameters
+    ----------
+    signal : NDArray[np.floating]
+        Real-valued time series. Shape ``(n_time,)``.
+    fs : float
+        Sampling rate in Hz.
+    n_iterations : int, optional
+        Number of bootstrap replicates. Default 1000.
+    alpha : float, optional
+        Significance level. Default ``0.05`` (95% CI).
+    time_half_bandwidth : float, optional
+        Time-half-bandwidth product. Default ``4.0``.
+    n_tapers : int, optional
+        Number of DPSS tapers; defaults to ``int(2 * time_half_bandwidth) - 1``.
+    rng : numpy.random.Generator, int, or None, optional
+        Random source. ``int`` is interpreted as a seed.
+    return_samples : bool, optional
+        If True, the returned :class:`MFDBResult` includes the full bootstrap
+        sample matrix. Default False.
+
+    Returns
+    -------
+    MFDBResult
+        Spectrum point estimate and bootstrap confidence interval at each
+        frequency.
+    """
+    generator = _as_generator(rng)
+    frequencies, eigenspectra = multitaper_eigenspectra(
+        signal,
+        fs=fs,
+        time_half_bandwidth=time_half_bandwidth,
+        n_tapers=n_tapers,
+    )
+
+    csm = cross_spectral_matrix(eigenspectra)  # (n_frequencies, 1, 1)
+    csm_inv_sqrt = matrix_fractional_power(csm, power=-0.5)
+    csm_sqrt = matrix_fractional_power(csm, power=0.5)
+
+    point_estimate = np.real(csm[:, 0, 0])
+
+    residuals = whiten_eigenspectra(eigenspectra, csm_inv_sqrt)
+    std_residuals = standardize_residuals(residuals)
+
+    bootstrap_eigs = bootstrap_eigenspectra(generator, std_residuals, csm_sqrt, n_iterations)
+    csm_boot = _bootstrap_csm(bootstrap_eigs)
+    samples = np.real(csm_boot[..., 0, 0])  # (n_iterations, n_frequencies)
+
+    return _summarize(frequencies, point_estimate, samples, alpha, return_samples)
+
+
+def mfdb_coherence(
+    signal_x: NDArray[np.floating],
+    signal_y: NDArray[np.floating],
+    *,
+    fs: float,
+    n_iterations: int = 1000,
+    alpha: float = 0.05,
+    time_half_bandwidth: float = 4.0,
+    n_tapers: int | None = None,
+    rng: np.random.Generator | int | None = None,
+    return_samples: bool = False,
+) -> MFDBResult:
+    r"""Estimate magnitude-squared coherence with bivariate MFDB CIs.
+
+    The bivariate extension of MFDB whitens by the inverse square root of the
+    full :math:`2 \times 2` cross-spectral matrix, preserving the cross-
+    correlation structure between ``signal_x`` and ``signal_y`` during
+    resampling.
+
+    Parameters
+    ----------
+    signal_x, signal_y : NDArray[np.floating]
+        Aligned real-valued time series of identical length. Shape ``(n_time,)``.
+    fs : float
+        Sampling rate in Hz.
+    n_iterations : int, optional
+        Number of bootstrap replicates. Default 1000.
+    alpha : float, optional
+        Significance level. Default ``0.05``.
+    time_half_bandwidth : float, optional
+        Time-half-bandwidth product. Default ``4.0``.
+    n_tapers : int, optional
+        Number of DPSS tapers; defaults to ``int(2 * time_half_bandwidth) - 1``.
+    rng : numpy.random.Generator, int, or None, optional
+        Random source. ``int`` is interpreted as a seed.
+    return_samples : bool, optional
+        If True, retain the full bootstrap distribution in the result.
+
+    Returns
+    -------
+    MFDBResult
+        Coherence point estimate (in :math:`[0, 1]`) and bootstrap confidence
+        interval at each frequency.
+
+    Raises
+    ------
+    ValueError
+        If the two signals do not have identical shape.
+    """
+    if signal_x.shape != signal_y.shape:
+        raise ValueError(
+            "signal_x and signal_y must have identical shape, got "
+            f"{signal_x.shape} and {signal_y.shape}."
+        )
+
+    generator = _as_generator(rng)
+    signals = np.stack([signal_x, signal_y], axis=0)
+    frequencies, eigenspectra = multitaper_eigenspectra(
+        signals,
+        fs=fs,
+        time_half_bandwidth=time_half_bandwidth,
+        n_tapers=n_tapers,
+    )
+
+    csm = cross_spectral_matrix(eigenspectra)  # (n_frequencies, 2, 2)
+    csm_inv_sqrt = matrix_fractional_power(csm, power=-0.5)
+    csm_sqrt = matrix_fractional_power(csm, power=0.5)
+
+    point_estimate = _coherence_from_csm(csm)
+
+    residuals = whiten_eigenspectra(eigenspectra, csm_inv_sqrt)
+    std_residuals = standardize_residuals(residuals)
+
+    bootstrap_eigs = bootstrap_eigenspectra(generator, std_residuals, csm_sqrt, n_iterations)
+    csm_boot = _bootstrap_csm(bootstrap_eigs)
+    samples = _coherence_from_csm(csm_boot)
+
+    return _summarize(frequencies, point_estimate, samples, alpha, return_samples)
+
+
+# ---------------------------------------------------------------------------
+# Internal helpers
+# ---------------------------------------------------------------------------
+
+
+def _coherence_from_csm(csm: NDArray[np.complexfloating]) -> NDArray[np.floating]:
+    r"""Compute magnitude-squared coherence from a stack of 2x2 CSMs.
+
+    ``csm`` may have any leading batch dimensions; the last two axes are
+    interpreted as the :math:`2 \times 2` matrix. The denominator is floored
+    by ``_EIGENVALUE_FLOOR`` to guard against division by zero at frequencies
+    where one auto-spectrum vanishes, and the result is clipped to
+    :math:`[0, 1]` to suppress floating-point excursions slightly above unity
+    that can occur for nearly-singular cross-spectral matrices.
+    """
+    s_xx = np.real(csm[..., 0, 0])
+    s_yy = np.real(csm[..., 1, 1])
+    s_xy = csm[..., 0, 1]
+    denom = np.maximum(s_xx * s_yy, _EIGENVALUE_FLOOR)
+    return np.clip((np.abs(s_xy) ** 2) / denom, 0.0, 1.0)
+
+
+def _summarize(
+    frequencies: NDArray[np.floating],
+    point_estimate: NDArray[np.floating],
+    bootstrap_samples: NDArray[np.floating],
+    alpha: float,
+    return_samples: bool,
+) -> MFDBResult:
+    """Assemble an :class:`MFDBResult` from bootstrap output."""
+    lower_q = 100.0 * (alpha / 2.0)
+    upper_q = 100.0 * (1.0 - alpha / 2.0)
+    ci_lower = np.percentile(bootstrap_samples, lower_q, axis=0)
+    ci_upper = np.percentile(bootstrap_samples, upper_q, axis=0)
+    return MFDBResult(
+        frequencies=frequencies,
+        point_estimate=point_estimate,
+        ci_lower=ci_lower,
+        ci_upper=ci_upper,
+        alpha=alpha,
+        bootstrap_samples=bootstrap_samples if return_samples else None,
+    )
