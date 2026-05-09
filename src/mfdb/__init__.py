@@ -23,14 +23,14 @@ from importlib.metadata import PackageNotFoundError, version
 
 from .core import (
     MFDBResult,
-    bootstrap_eigenspectra,
+    bootstrap_eigencoefficients,
     cross_spectral_matrix,
     matrix_fractional_power,
     mfdb_coherence,
     mfdb_spectrum,
-    multitaper_eigenspectra,
+    multitaper_eigencoefficients,
     standardize_residuals,
-    whiten_eigenspectra,
+    whiten_eigencoefficients,
 )
 from .jackknife import jackknife_spectrum
 
@@ -42,13 +42,13 @@ except PackageNotFoundError:  # package not installed (e.g. running from source 
 __all__ = [
     "MFDBResult",
     "__version__",
-    "bootstrap_eigenspectra",
+    "bootstrap_eigencoefficients",
     "cross_spectral_matrix",
     "jackknife_spectrum",
     "matrix_fractional_power",
     "mfdb_coherence",
     "mfdb_spectrum",
-    "multitaper_eigenspectra",
+    "multitaper_eigencoefficients",
     "standardize_residuals",
-    "whiten_eigenspectra",
+    "whiten_eigencoefficients",
 ]

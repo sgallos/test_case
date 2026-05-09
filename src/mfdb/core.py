@@ -7,9 +7,9 @@ routines are pure NumPy; an optional JAX mirror lives in
 
 The procedure has three stages:
 
-1. **Multitaper eigenspectra** -- tapered Fourier transforms via DPSS sequences.
+1. **Multitaper eigencoefficients** -- tapered Fourier transforms via DPSS sequences.
 2. **Whitened residuals** -- the cross-spectral matrix is estimated, raised to
-   its inverse square root, and applied to the eigenspectra; pooled residuals
+   its inverse square root, and applied to the eigencoefficients; pooled residuals
    are then standardized.
 3. **Bootstrap resampling** -- residuals are resampled with replacement and
    recoloured by the matrix square root of the original cross-spectral matrix,
@@ -43,14 +43,14 @@ JAX backend) without forcing a runtime dependency on JAX.
 
 __all__ = [
     "MFDBResult",
-    "bootstrap_eigenspectra",
+    "bootstrap_eigencoefficients",
     "cross_spectral_matrix",
     "matrix_fractional_power",
     "mfdb_coherence",
     "mfdb_spectrum",
-    "multitaper_eigenspectra",
+    "multitaper_eigencoefficients",
     "standardize_residuals",
-    "whiten_eigenspectra",
+    "whiten_eigencoefficients",
 ]
 
 
@@ -99,22 +99,22 @@ class MFDBResult(Generic[ArrayT]):
 
 
 # ---------------------------------------------------------------------------
-# Stage 1 -- multitaper eigenspectra
+# Stage 1 -- multitaper eigencoefficients
 # ---------------------------------------------------------------------------
 
 
-def multitaper_eigenspectra(
+def multitaper_eigencoefficients(
     signals: NDArray[np.floating],
     *,
     fs: float,
     time_half_bandwidth: float = 4.0,
     n_tapers: int | None = None,
 ) -> tuple[NDArray[np.floating], NDArray[np.complexfloating]]:
-    r"""Compute multitaper eigenspectra of one or more aligned real signals.
+    r"""Compute multitaper eigencoefficients of one or more aligned real signals.
 
     Each signal is multiplied by ``n_tapers`` orthonormal DPSS (Slepian) tapers
     [1]_ and Fourier transformed via :func:`numpy.fft.rfft`. Returned
-    eigenspectra correspond to the non-negative frequencies only.
+    eigencoefficients correspond to the non-negative frequencies only.
 
     Parameters
     ----------
@@ -135,7 +135,7 @@ def multitaper_eigenspectra(
     frequencies : NDArray[np.floating]
         Non-negative frequencies in Hz. Shape ``(n_frequencies,)`` with
         ``n_frequencies = n_time // 2 + 1``.
-    eigenspectra : NDArray[np.complexfloating]
+    eigencoefficients : NDArray[np.complexfloating]
         Tapered Fourier transforms. Shape ``(n_signals, n_tapers,
         n_frequencies)``. A leading singleton signal axis is always present,
         even for 1-D inputs.
@@ -175,9 +175,9 @@ def multitaper_eigenspectra(
 
     # (n_signals, 1, n_time) * (1, n_tapers, n_time) -> (n_signals, n_tapers, n_time)
     tapered = signals[:, np.newaxis, :] * tapers[np.newaxis, :, :]
-    eigenspectra = np.fft.rfft(tapered, axis=-1)
+    eigencoeffs = np.fft.rfft(tapered, axis=-1)
     frequencies = np.fft.rfftfreq(n_time, d=1.0 / fs)
-    return frequencies, eigenspectra
+    return frequencies, eigencoeffs
 
 
 # ---------------------------------------------------------------------------
@@ -186,13 +186,13 @@ def multitaper_eigenspectra(
 
 
 def cross_spectral_matrix(
-    eigenspectra: NDArray[np.complexfloating],
+    eigencoeffs: NDArray[np.complexfloating],
 ) -> NDArray[np.complexfloating]:
-    r"""Estimate the cross-spectral matrix from multitaper eigenspectra.
+    r"""Estimate the cross-spectral matrix from multitaper eigencoefficients.
 
     Parameters
     ----------
-    eigenspectra : NDArray[np.complexfloating]
+    eigencoeffs : NDArray[np.complexfloating]
         Tapered Fourier transforms. Shape ``(n_signals, n_tapers, n_frequencies)``.
 
     Returns
@@ -206,10 +206,10 @@ def cross_spectral_matrix(
             \hat{S}_{ij}(f_k) = \frac{1}{M}
                 \sum_{m=1}^{M} J_{m}^{i}(f_k)\, J_{m}^{j}(f_k)^{*} .
     """
-    n_tapers = eigenspectra.shape[1]
+    n_tapers = eigencoeffs.shape[1]
     # Transpose to (n_frequencies, n_signals, n_tapers) so the contraction
     # axis (tapers) is innermost for matmul.
-    j = np.transpose(eigenspectra, (2, 0, 1))
+    j = np.transpose(eigencoeffs, (2, 0, 1))
     j_h = np.conj(np.swapaxes(j, -1, -2))  # (n_frequencies, n_tapers, n_signals)
     return (j @ j_h) / n_tapers
 
@@ -263,15 +263,15 @@ def matrix_fractional_power(
     return eigenvectors @ diag_power @ eigenvectors_h
 
 
-def whiten_eigenspectra(
-    eigenspectra: NDArray[np.complexfloating],
+def whiten_eigencoefficients(
+    eigencoeffs: NDArray[np.complexfloating],
     csm_inv_sqrt: NDArray[np.complexfloating],
 ) -> NDArray[np.complexfloating]:
-    r"""Whiten eigenspectra by the inverse-square-root cross-spectral matrix.
+    r"""Whiten eigencoefficients by the inverse-square-root cross-spectral matrix.
 
     Parameters
     ----------
-    eigenspectra : NDArray[np.complexfloating]
+    eigencoeffs : NDArray[np.complexfloating]
         Tapered Fourier transforms. Shape ``(n_signals, n_tapers, n_frequencies)``.
     csm_inv_sqrt : NDArray[np.complexfloating]
         Inverse matrix square root of the cross-spectral matrix. Shape
@@ -284,7 +284,7 @@ def whiten_eigenspectra(
         :math:`\boldsymbol{\epsilon}_{m}(f_j) = \hat{\mathbf{S}}(f_j)^{-1/2}\,
         \mathbf{J}_{m}(f_j)`. Shape ``(n_frequencies, n_tapers, n_signals)``.
     """
-    j = np.transpose(eigenspectra, (2, 1, 0))  # (n_frequencies, n_tapers, n_signals)
+    j = np.transpose(eigencoeffs, (2, 1, 0))  # (n_frequencies, n_tapers, n_signals)
     j_vecs = j[..., np.newaxis]  # (n_frequencies, n_tapers, n_signals, 1)
     csm_expanded = csm_inv_sqrt[:, np.newaxis, :, :]  # broadcast over tapers
     residuals = csm_expanded @ j_vecs
@@ -332,13 +332,13 @@ def standardize_residuals(
 # ---------------------------------------------------------------------------
 
 
-def bootstrap_eigenspectra(
+def bootstrap_eigencoefficients(
     rng: np.random.Generator,
     standardized_residuals: NDArray[np.complexfloating],
     csm_sqrt: NDArray[np.complexfloating],
     n_iterations: int,
 ) -> NDArray[np.complexfloating]:
-    r"""Resample standardized residuals and recolour to bootstrap eigenspectra.
+    r"""Resample standardized residuals and recolour to bootstrap eigencoefficients.
 
     Residuals are sampled with replacement from the pooled empirical
     distribution across (frequency, taper) ordinates. Each draw retains the
@@ -362,7 +362,7 @@ def bootstrap_eigenspectra(
     Returns
     -------
     NDArray[np.complexfloating]
-        Bootstrap eigenspectra. Shape
+        Bootstrap eigencoefficients. Shape
         ``(n_iterations, n_frequencies, n_tapers, n_signals)``.
     """
     _validate_n_iterations(n_iterations)
@@ -383,13 +383,13 @@ def bootstrap_eigenspectra(
 
 
 def _bootstrap_csm(
-    bootstrap_eigs: NDArray[np.complexfloating],
+    bootstrap_eigencoeffs: NDArray[np.complexfloating],
 ) -> NDArray[np.complexfloating]:
-    """Compute cross-spectral matrices from bootstrap eigenspectra.
+    """Compute cross-spectral matrices from bootstrap eigencoefficients.
 
     Parameters
     ----------
-    bootstrap_eigs : NDArray[np.complexfloating]
+    bootstrap_eigencoeffs : NDArray[np.complexfloating]
         Shape ``(..., n_tapers, n_signals)``.
 
     Returns
@@ -397,9 +397,9 @@ def _bootstrap_csm(
     NDArray[np.complexfloating]
         Shape ``(..., n_signals, n_signals)``.
     """
-    n_tapers = bootstrap_eigs.shape[-2]
-    j = np.swapaxes(bootstrap_eigs, -1, -2)  # (..., n_signals, n_tapers)
-    return (j @ np.conj(bootstrap_eigs)) / n_tapers
+    n_tapers = bootstrap_eigencoeffs.shape[-2]
+    j = np.swapaxes(bootstrap_eigencoeffs, -1, -2)  # (..., n_signals, n_tapers)
+    return (j @ np.conj(bootstrap_eigencoeffs)) / n_tapers
 
 
 # ---------------------------------------------------------------------------
@@ -449,24 +449,24 @@ def mfdb_spectrum(
     _validate_n_iterations(n_iterations)
     _validate_alpha(alpha)
     generator = _as_generator(rng)
-    frequencies, eigenspectra = multitaper_eigenspectra(
+    frequencies, eigencoeffs = multitaper_eigencoefficients(
         signal,
         fs=fs,
         time_half_bandwidth=time_half_bandwidth,
         n_tapers=n_tapers,
     )
 
-    csm = cross_spectral_matrix(eigenspectra)  # (n_frequencies, 1, 1)
+    csm = cross_spectral_matrix(eigencoeffs)  # (n_frequencies, 1, 1)
     csm_inv_sqrt = matrix_fractional_power(csm, power=-0.5)
     csm_sqrt = matrix_fractional_power(csm, power=0.5)
 
     point_estimate = np.real(csm[:, 0, 0])
 
-    residuals = whiten_eigenspectra(eigenspectra, csm_inv_sqrt)
+    residuals = whiten_eigencoefficients(eigencoeffs, csm_inv_sqrt)
     std_residuals = standardize_residuals(residuals)
 
-    bootstrap_eigs = bootstrap_eigenspectra(generator, std_residuals, csm_sqrt, n_iterations)
-    csm_boot = _bootstrap_csm(bootstrap_eigs)
+    bootstrap_eigencoeffs = bootstrap_eigencoefficients(generator, std_residuals, csm_sqrt, n_iterations)
+    csm_boot = _bootstrap_csm(bootstrap_eigencoeffs)
     samples = np.real(csm_boot[..., 0, 0])  # (n_iterations, n_frequencies)
 
     return _summarize(frequencies, point_estimate, samples, alpha, return_samples)
@@ -531,24 +531,24 @@ def mfdb_coherence(
 
     generator = _as_generator(rng)
     signals = np.stack([signal_x, signal_y], axis=0)
-    frequencies, eigenspectra = multitaper_eigenspectra(
+    frequencies, eigencoeffs = multitaper_eigencoefficients(
         signals,
         fs=fs,
         time_half_bandwidth=time_half_bandwidth,
         n_tapers=n_tapers,
     )
 
-    csm = cross_spectral_matrix(eigenspectra)  # (n_frequencies, 2, 2)
+    csm = cross_spectral_matrix(eigencoeffs)  # (n_frequencies, 2, 2)
     csm_inv_sqrt = matrix_fractional_power(csm, power=-0.5)
     csm_sqrt = matrix_fractional_power(csm, power=0.5)
 
     point_estimate = _coherence_from_csm(csm)
 
-    residuals = whiten_eigenspectra(eigenspectra, csm_inv_sqrt)
+    residuals = whiten_eigencoefficients(eigencoeffs, csm_inv_sqrt)
     std_residuals = standardize_residuals(residuals)
 
-    bootstrap_eigs = bootstrap_eigenspectra(generator, std_residuals, csm_sqrt, n_iterations)
-    csm_boot = _bootstrap_csm(bootstrap_eigs)
+    bootstrap_eigencoeffs = bootstrap_eigencoefficients(generator, std_residuals, csm_sqrt, n_iterations)
+    csm_boot = _bootstrap_csm(bootstrap_eigencoeffs)
     samples = _coherence_from_csm(csm_boot)
 
     return _summarize(frequencies, point_estimate, samples, alpha, return_samples)

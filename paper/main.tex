@@ -85,7 +85,10 @@ notably magnitude-squared coherence.
 \label{sec:univariate}
 For a real, mean-zero, second-order stationary signal $\{x_t\}_{t=0}^{N-1}$
 and $M$ orthonormal discrete prolate spheroidal sequences (DPSS)
-$h^{(m)}_t$~\cite{slepian1978}, the $m$th tapered Fourier transform is
+$h^{(m)}_t$~\cite{slepian1978}, the $m$th eigencoefficient is%
+\footnote{Following \cite{thomson1982}, we call $X_m(f_j)$ an eigencoefficient
+and reserve eigenspectrum for $|X_m(f_j)|^2$.
+Some authors, including \cite{kim2018mfdb}, use eigenspectra for the complex coefficients.}
 \begin{equation}
   X_m(f_j) = \sum_{t=0}^{N-1} h^{(m)}_t\, x_t\, e^{-i 2\pi f_j t},
   \quad m = 1, \ldots, M.

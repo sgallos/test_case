@@ -7,71 +7,71 @@ import pytest
 
 from mfdb.core import (
     MFDBResult,
-    bootstrap_eigenspectra,
+    bootstrap_eigencoefficients,
     cross_spectral_matrix,
     matrix_fractional_power,
     mfdb_coherence,
     mfdb_spectrum,
-    multitaper_eigenspectra,
+    multitaper_eigencoefficients,
     standardize_residuals,
-    whiten_eigenspectra,
+    whiten_eigencoefficients,
 )
 
 
 class TestMultitaperEigenspectra:
     def test_shape_1d_input(self, ar6_signal: np.ndarray) -> None:
-        freqs, eigs = multitaper_eigenspectra(ar6_signal, fs=1.0)
+        freqs, eigencoeffs = multitaper_eigencoefficients(ar6_signal, fs=1.0)
         assert freqs.shape == (513,)
-        assert eigs.shape == (1, 7, 513)
+        assert eigencoeffs.shape == (1, 7, 513)
 
     def test_shape_2d_input(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
         x, y = var1_signals
         signals = np.stack([x, y], axis=0)
-        _, eigs = multitaper_eigenspectra(signals, fs=1.0)
-        assert eigs.shape == (2, 7, 1025)
+        _, eigencoeffs = multitaper_eigencoefficients(signals, fs=1.0)
+        assert eigencoeffs.shape == (2, 7, 1025)
 
     def test_default_n_tapers(self, ar6_signal: np.ndarray) -> None:
-        _, eigs = multitaper_eigenspectra(ar6_signal, fs=1.0, time_half_bandwidth=4.0)
-        assert eigs.shape[1] == 7  # 2*4 - 1
+        _, eigencoeffs = multitaper_eigencoefficients(ar6_signal, fs=1.0, time_half_bandwidth=4.0)
+        assert eigencoeffs.shape[1] == 7  # 2*4 - 1
 
     def test_custom_n_tapers(self, ar6_signal: np.ndarray) -> None:
-        _, eigs = multitaper_eigenspectra(ar6_signal, fs=1.0, n_tapers=4)
-        assert eigs.shape[1] == 4
+        _, eigencoeffs = multitaper_eigencoefficients(ar6_signal, fs=1.0, n_tapers=4)
+        assert eigencoeffs.shape[1] == 4
 
     def test_rejects_3d_input(self) -> None:
         with pytest.raises(ValueError, match="must be 1-D or 2-D"):
-            multitaper_eigenspectra(np.zeros((2, 3, 4)), fs=1.0)
+            multitaper_eigencoefficients(np.zeros((2, 3, 4)), fs=1.0)
 
     def test_rejects_too_many_tapers(self, ar6_signal: np.ndarray) -> None:
         with pytest.raises(ValueError, match="strictly less than"):
-            multitaper_eigenspectra(ar6_signal, fs=1.0, time_half_bandwidth=4.0, n_tapers=8)
+            multitaper_eigencoefficients(ar6_signal, fs=1.0, time_half_bandwidth=4.0, n_tapers=8)
 
     def test_frequency_grid_matches_rfft(self, ar6_signal: np.ndarray) -> None:
-        freqs, _ = multitaper_eigenspectra(ar6_signal, fs=200.0)
+        freqs, _ = multitaper_eigencoefficients(ar6_signal, fs=200.0)
         np.testing.assert_allclose(freqs, np.fft.rfftfreq(1024, d=1 / 200.0))
 
 
 class TestCrossSpectralMatrix:
     def test_hermitian(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
         x, y = var1_signals
-        _, eigs = multitaper_eigenspectra(np.stack([x, y]), fs=1.0)
-        csm = cross_spectral_matrix(eigs)
+        _, eigencoeffs = multitaper_eigencoefficients(np.stack([x, y]), fs=1.0)
+        csm = cross_spectral_matrix(eigencoeffs)
         np.testing.assert_allclose(csm, np.conj(np.swapaxes(csm, -1, -2)), atol=1e-10)
 
     def test_diagonal_is_real_nonnegative(
         self, var1_signals: tuple[np.ndarray, np.ndarray]
     ) -> None:
         x, y = var1_signals
-        _, eigs = multitaper_eigenspectra(np.stack([x, y]), fs=1.0)
-        csm = cross_spectral_matrix(eigs)
+        _, eigencoeffs = multitaper_eigencoefficients(np.stack([x, y]), fs=1.0)
+        csm = cross_spectral_matrix(eigencoeffs)
         diag = np.diagonal(csm, axis1=-2, axis2=-1)
         assert np.all(np.imag(diag) == 0) or np.allclose(np.imag(diag), 0, atol=1e-12)
         assert np.all(np.real(diag) >= 0)
 
     def test_positive_semidefinite(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
         x, y = var1_signals
-        _, eigs = multitaper_eigenspectra(np.stack([x, y]), fs=1.0)
-        csm = cross_spectral_matrix(eigs)
+        _, eigencoeffs = multitaper_eigencoefficients(np.stack([x, y]), fs=1.0)
+        csm = cross_spectral_matrix(eigencoeffs)
         eigvals = np.linalg.eigvalsh(csm)
         # Allow a small negative tolerance from numerical roundoff.
         assert eigvals.min() > -1e-10
@@ -80,15 +80,15 @@ class TestCrossSpectralMatrix:
 class TestMatrixFractionalPower:
     def test_sqrt_squared_equals_input(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
         x, y = var1_signals
-        _, eigs = multitaper_eigenspectra(np.stack([x, y]), fs=1.0)
-        csm = cross_spectral_matrix(eigs)
+        _, eigencoeffs = multitaper_eigencoefficients(np.stack([x, y]), fs=1.0)
+        csm = cross_spectral_matrix(eigencoeffs)
         sqrt = matrix_fractional_power(csm, 0.5)
         np.testing.assert_allclose(sqrt @ sqrt, csm, atol=1e-8)
 
     def test_inv_sqrt_whitens(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
         x, y = var1_signals
-        _, eigs = multitaper_eigenspectra(np.stack([x, y]), fs=1.0)
-        csm = cross_spectral_matrix(eigs)
+        _, eigencoeffs = multitaper_eigencoefficients(np.stack([x, y]), fs=1.0)
+        csm = cross_spectral_matrix(eigencoeffs)
         inv_sqrt = matrix_fractional_power(csm, -0.5)
         identity = inv_sqrt @ csm @ inv_sqrt
         # Use deviation form so broadcasting (n_freq, 2, 2) vs (2, 2) works.
@@ -106,10 +106,10 @@ class TestWhitenAndStandardize:
         self, var1_signals: tuple[np.ndarray, np.ndarray]
     ) -> None:
         x, y = var1_signals
-        _, eigs = multitaper_eigenspectra(np.stack([x, y]), fs=1.0)
-        csm = cross_spectral_matrix(eigs)
+        _, eigencoeffs = multitaper_eigencoefficients(np.stack([x, y]), fs=1.0)
+        csm = cross_spectral_matrix(eigencoeffs)
         inv_sqrt = matrix_fractional_power(csm, -0.5)
-        residuals = whiten_eigenspectra(eigs, inv_sqrt)
+        residuals = whiten_eigencoefficients(eigencoeffs, inv_sqrt)
         n_tapers = residuals.shape[1]
         # Per-frequency residual covariance: should equal I exactly (algebraic
         # identity, since residuals = S^{-1/2} J and CSM = (1/M) sum J J^H).
@@ -120,10 +120,10 @@ class TestWhitenAndStandardize:
         self, var1_signals: tuple[np.ndarray, np.ndarray]
     ) -> None:
         x, y = var1_signals
-        _, eigs = multitaper_eigenspectra(np.stack([x, y]), fs=1.0)
-        csm = cross_spectral_matrix(eigs)
+        _, eigencoeffs = multitaper_eigencoefficients(np.stack([x, y]), fs=1.0)
+        csm = cross_spectral_matrix(eigencoeffs)
         inv_sqrt = matrix_fractional_power(csm, -0.5)
-        residuals = whiten_eigenspectra(eigs, inv_sqrt)
+        residuals = whiten_eigencoefficients(eigencoeffs, inv_sqrt)
         std_res = standardize_residuals(residuals)
         # Pooled mean and (complex) std should be exactly 0 and 1 by
         # construction: standardize_residuals divides by np.std(residuals, ...)
@@ -135,26 +135,26 @@ class TestWhitenAndStandardize:
 class TestBootstrapEigenspectra:
     def test_shape(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
         x, y = var1_signals
-        _, eigs = multitaper_eigenspectra(np.stack([x, y]), fs=1.0)
-        csm = cross_spectral_matrix(eigs)
+        _, eigencoeffs = multitaper_eigencoefficients(np.stack([x, y]), fs=1.0)
+        csm = cross_spectral_matrix(eigencoeffs)
         inv_sqrt = matrix_fractional_power(csm, -0.5)
         sqrt = matrix_fractional_power(csm, 0.5)
-        residuals = whiten_eigenspectra(eigs, inv_sqrt)
+        residuals = whiten_eigencoefficients(eigencoeffs, inv_sqrt)
         std_res = standardize_residuals(residuals)
         rng = np.random.default_rng(0)
-        boot = bootstrap_eigenspectra(rng, std_res, sqrt, n_iterations=50)
-        assert boot.shape == (50, eigs.shape[2], eigs.shape[1], 2)
+        boot = bootstrap_eigencoefficients(rng, std_res, sqrt, n_iterations=50)
+        assert boot.shape == (50, eigencoeffs.shape[2], eigencoeffs.shape[1], 2)
 
     def test_seed_determinism(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
         x, y = var1_signals
-        _, eigs = multitaper_eigenspectra(np.stack([x, y]), fs=1.0)
-        csm = cross_spectral_matrix(eigs)
+        _, eigencoeffs = multitaper_eigencoefficients(np.stack([x, y]), fs=1.0)
+        csm = cross_spectral_matrix(eigencoeffs)
         inv_sqrt = matrix_fractional_power(csm, -0.5)
         sqrt = matrix_fractional_power(csm, 0.5)
-        residuals = whiten_eigenspectra(eigs, inv_sqrt)
+        residuals = whiten_eigencoefficients(eigencoeffs, inv_sqrt)
         std_res = standardize_residuals(residuals)
-        boot1 = bootstrap_eigenspectra(np.random.default_rng(0), std_res, sqrt, 25)
-        boot2 = bootstrap_eigenspectra(np.random.default_rng(0), std_res, sqrt, 25)
+        boot1 = bootstrap_eigencoefficients(np.random.default_rng(0), std_res, sqrt, 25)
+        boot2 = bootstrap_eigencoefficients(np.random.default_rng(0), std_res, sqrt, 25)
         np.testing.assert_array_equal(boot1, boot2)
 
 

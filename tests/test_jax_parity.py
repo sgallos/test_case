@@ -1,6 +1,6 @@
 """Numerical parity between the NumPy core and the JAX backend.
 
-Deterministic operations (eigenspectra, CSM, fractional power, whitening,
+Deterministic operations (eigencoefficients, CSM, fractional power, whitening,
 standardization) must agree to floating-point tolerance. The bootstrap step
 uses different RNG primitives across backends and is therefore checked only
 for shape and statistical reasonableness.
@@ -28,13 +28,13 @@ def _to_np(arr: jax.Array) -> np.ndarray:
     return np.asarray(arr)
 
 
-def test_multitaper_eigenspectra_parity(
+def test_multitaper_eigencoefficients_parity(
     var1_signals: tuple[np.ndarray, np.ndarray],
 ) -> None:
     x, y = var1_signals
     signals = np.stack([x, y])
-    f_np, e_np = np_core.multitaper_eigenspectra(signals, fs=1.0)
-    f_jx, e_jx = jax_core.multitaper_eigenspectra(jnp.asarray(signals), fs=1.0)
+    f_np, e_np = np_core.multitaper_eigencoefficients(signals, fs=1.0)
+    f_jx, e_jx = jax_core.multitaper_eigencoefficients(jnp.asarray(signals), fs=1.0)
     np.testing.assert_allclose(_to_np(f_jx), f_np, atol=_TOL)
     np.testing.assert_allclose(_to_np(e_jx), e_np, atol=_TOL)
 
@@ -43,10 +43,10 @@ def test_cross_spectral_matrix_parity(
     var1_signals: tuple[np.ndarray, np.ndarray],
 ) -> None:
     x, y = var1_signals
-    _, eigs_np = np_core.multitaper_eigenspectra(np.stack([x, y]), fs=1.0)
-    eigs_jx = jnp.asarray(eigs_np)
-    csm_np = np_core.cross_spectral_matrix(eigs_np)
-    csm_jx = jax_core.cross_spectral_matrix(eigs_jx)
+    _, eigencoeffs_np = np_core.multitaper_eigencoefficients(np.stack([x, y]), fs=1.0)
+    eigencoeffs_jx = jnp.asarray(eigencoeffs_np)
+    csm_np = np_core.cross_spectral_matrix(eigencoeffs_np)
+    csm_jx = jax_core.cross_spectral_matrix(eigencoeffs_jx)
     np.testing.assert_allclose(_to_np(csm_jx), csm_np, atol=_TOL)
 
 
@@ -54,8 +54,8 @@ def test_matrix_fractional_power_parity(
     var1_signals: tuple[np.ndarray, np.ndarray],
 ) -> None:
     x, y = var1_signals
-    _, eigs = np_core.multitaper_eigenspectra(np.stack([x, y]), fs=1.0)
-    csm = np_core.cross_spectral_matrix(eigs)
+    _, eigencoeffs = np_core.multitaper_eigencoefficients(np.stack([x, y]), fs=1.0)
+    csm = np_core.cross_spectral_matrix(eigencoeffs)
     np_inv_sqrt = np_core.matrix_fractional_power(csm, -0.5)
     jx_inv_sqrt = jax_core.matrix_fractional_power(jnp.asarray(csm), -0.5)
     # Eigendecompositions can have sign ambiguities; compare via the well-defined
@@ -69,13 +69,13 @@ def test_whiten_and_standardize_parity(
     var1_signals: tuple[np.ndarray, np.ndarray],
 ) -> None:
     x, y = var1_signals
-    _, eigs = np_core.multitaper_eigenspectra(np.stack([x, y]), fs=1.0)
-    csm = np_core.cross_spectral_matrix(eigs)
+    _, eigencoeffs = np_core.multitaper_eigencoefficients(np.stack([x, y]), fs=1.0)
+    csm = np_core.cross_spectral_matrix(eigencoeffs)
     inv_sqrt = np_core.matrix_fractional_power(csm, -0.5)
 
-    np_res = np_core.standardize_residuals(np_core.whiten_eigenspectra(eigs, inv_sqrt))
+    np_res = np_core.standardize_residuals(np_core.whiten_eigencoefficients(eigencoeffs, inv_sqrt))
     jx_res = jax_core.standardize_residuals(
-        jax_core.whiten_eigenspectra(jnp.asarray(eigs), jnp.asarray(inv_sqrt))
+        jax_core.whiten_eigencoefficients(jnp.asarray(eigencoeffs), jnp.asarray(inv_sqrt))
     )
     np.testing.assert_allclose(_to_np(jx_res), np_res, atol=_TOL)
 

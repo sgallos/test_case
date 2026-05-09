@@ -5,7 +5,7 @@ polynomial into three AR(2) rhythms (peak frequencies near 0.05, 0.15,
 0.175 cyc/sample) and driving each band with bivariate Gaussian noise of
 fixed cross-correlation:
 
-- low band (f ~ 0.05): rho = 0.30  -> coherence ~ 0.09
+- low band (f ~ 0.05): rho = 0.55  -> coherence ~ 0.30
 - mid band (f ~ 0.15): rho = 0.00  -> independent
 - high band (f ~ 0.175): rho = 0.95 -> coherence ~ 0.90
 
@@ -44,7 +44,7 @@ N_TIME: int = 8192  # AR(6) peaks are narrow (r ~ 0.99); long N keeps CIs visibl
 N_BOOTSTRAP: int = 500
 N_REALIZATIONS_FOR_COVERAGE: int = 200
 TIME_HALF_BANDWIDTH: float = 6.0  # NW=6 (M=11 tapers) resolves AR(2) peaks better
-BAND_CORRELATIONS: tuple[float, float, float] = (0.3, 0.0, 0.95)
+BAND_CORRELATIONS: tuple[float, float, float] = (0.55, 0.0, 0.95)
 ALPHA: float = 0.05
 DISPLAY_REALIZATION_SEED: int = 10  # representative -- peak CI covers truth
 COVERAGE_BASE_SEED: int = 1000

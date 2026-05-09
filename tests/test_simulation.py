@@ -97,12 +97,12 @@ class TestTheoreticalSpectra:
 
     def test_empirical_var_spectrum_matches_theory(self) -> None:
         """Long realization's multitaper spectrum should match analytic VAR1 spectrum."""
-        from mfdb.core import cross_spectral_matrix, multitaper_eigenspectra
+        from mfdb.core import cross_spectral_matrix, multitaper_eigencoefficients
 
         n_time = 16384
         sig = generate_var1_process(DERIVATION_VAR1_MATRIX, n_time=n_time, rng=0, burnin=500)
-        freqs, eigs = multitaper_eigenspectra(sig, fs=1.0, time_half_bandwidth=8.0)
-        csm_emp = cross_spectral_matrix(eigs)
+        freqs, eigencoeffs = multitaper_eigencoefficients(sig, fs=1.0, time_half_bandwidth=8.0)
+        csm_emp = cross_spectral_matrix(eigencoeffs)
         emp_xx = np.real(csm_emp[:, 0, 0])
         emp_yy = np.real(csm_emp[:, 1, 1])
         truth = var1_spectral_density(DERIVATION_VAR1_MATRIX, freqs, fs=1.0)
@@ -320,13 +320,13 @@ class TestThreeRhythm:
     @pytest.mark.slow
     def test_empirical_marginal_matches_theory(self) -> None:
         """Long realization's multitaper PSD should track three-rhythm theory."""
-        from mfdb.core import cross_spectral_matrix, multitaper_eigenspectra
+        from mfdb.core import cross_spectral_matrix, multitaper_eigencoefficients
 
         x, y = generate_three_rhythm_bivariate(
             n_time=32768, fs=1.0, band_correlations=(0.3, 0.0, 0.95), rng=0
         )
-        freqs, eigs = multitaper_eigenspectra(np.stack([x, y]), fs=1.0, time_half_bandwidth=8.0)
-        csm = cross_spectral_matrix(eigs)
+        freqs, eigencoeffs = multitaper_eigencoefficients(np.stack([x, y]), fs=1.0, time_half_bandwidth=8.0)
+        csm = cross_spectral_matrix(eigencoeffs)
         emp_xx = np.real(csm[:, 0, 0])
         truth_three = three_rhythm_marginal_spectrum(KIM_BA_BROWN_AR6_COEFFICIENTS, freqs, fs=1.0)
         # Correlation across the active band (AR(6) > 1% of peak).
@@ -337,14 +337,14 @@ class TestThreeRhythm:
 
     @pytest.mark.slow
     def test_empirical_coherence_at_peaks_matches_rho_squared(self) -> None:
-        from mfdb.core import cross_spectral_matrix, multitaper_eigenspectra
+        from mfdb.core import cross_spectral_matrix, multitaper_eigencoefficients
 
         rhos = np.array([0.3, 0.0, 0.95])
         x, y = generate_three_rhythm_bivariate(
             n_time=32768, fs=1.0, band_correlations=tuple(rhos), rng=0
         )
-        freqs, eigs = multitaper_eigenspectra(np.stack([x, y]), fs=1.0, time_half_bandwidth=8.0)
-        csm = cross_spectral_matrix(eigs)
+        freqs, eigencoeffs = multitaper_eigencoefficients(np.stack([x, y]), fs=1.0, time_half_bandwidth=8.0)
+        csm = cross_spectral_matrix(eigencoeffs)
         s_xx = np.real(csm[:, 0, 0])
         s_yy = np.real(csm[:, 1, 1])
         s_xy = csm[:, 0, 1]

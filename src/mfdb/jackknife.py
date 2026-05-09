@@ -2,7 +2,7 @@
 
 Implements the delete-one-taper jackknife of Thomson & Chave (1991) [1]_,
 applied to the log of the multitaper spectrum to stabilize variance under the
-chi-squared sampling distribution of individual eigenspectra. Provided here
+chi-squared sampling distribution of individual eigencoefficients. Provided here
 as a reference baseline against which the MFDB-bootstrap CIs of
 :func:`mfdb.core.mfdb_spectrum` are compared in Fig. 1 of Kim, Ba & Brown
 (2018) [2]_.
@@ -22,7 +22,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.stats import t
 
-from .core import MFDBResult, multitaper_eigenspectra
+from .core import MFDBResult, multitaper_eigencoefficients
 
 __all__ = ["jackknife_spectrum"]
 
@@ -70,14 +70,14 @@ def jackknife_spectrum(
     if not 0.0 < alpha < 1.0:
         raise ValueError(f"alpha must be in the open interval (0, 1), got {alpha}.")
 
-    frequencies, eigenspectra = multitaper_eigenspectra(
+    frequencies, eigencoeffs = multitaper_eigencoefficients(
         signal,
         fs=fs,
         time_half_bandwidth=time_half_bandwidth,
         n_tapers=n_tapers,
     )
-    # eigenspectra shape: (1, n_tapers, n_frequencies); drop signal axis.
-    eigs = eigenspectra[0]
+    # eigencoeffs shape: (1, n_tapers, n_frequencies); drop signal axis.
+    eigs = eigencoeffs[0]
     n_tapers_used, _ = eigs.shape
 
     if n_tapers_used < 2:

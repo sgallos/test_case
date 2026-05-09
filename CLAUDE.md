@@ -47,7 +47,7 @@ make -C paper pdf supplement             # build PDF (needs latexmk)
 
 ## Layout
 
-- [src/mfdb/core.py](src/mfdb/core.py) — NumPy implementation (eigenspectra,
+- [src/mfdb/core.py](src/mfdb/core.py) — NumPy implementation (eigencoefficients,
   CSM, fractional power, whitening, bootstrap, high-level `mfdb_spectrum` /
   `mfdb_coherence`).
 - [src/mfdb/jackknife.py](src/mfdb/jackknife.py) — multitaper jackknife
@@ -73,9 +73,9 @@ make -C paper pdf supplement             # build PDF (needs latexmk)
   $S_{ij}(f) = (1/M) \sum_m J_m^i(f)\, J_m^j(f)^{*}$. Note this differs from
   the conjugate-flip in [context/derivation.md](context/derivation.md);
   coherence is invariant either way, but the canonical form is used here.
-- Eigenspectra always have shape `(n_signals, n_tapers, n_frequencies)` even
+- Eigencoefficients always have shape `(n_signals, n_tapers, n_frequencies)` even
   for univariate inputs (the leading axis is `1`).
-- Bootstrap eigenspectra have shape
+- Bootstrap eigencoefficients have shape
   `(n_iterations, n_frequencies, n_tapers, n_signals)`.
 - Figure scripts are self-contained: deterministic seed at top, `apply_paper_style()`,
   output to `paper/figures/figureNN.{pdf,png}`.

@@ -28,7 +28,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 
-from mfdb.core import cross_spectral_matrix, multitaper_eigenspectra
+from mfdb.core import cross_spectral_matrix, multitaper_eigencoefficients
 from mfdb.plotting import OKABE_ITO, apply_paper_style
 from mfdb.simulation import (
     KIM_BA_BROWN_AR6_COEFFICIENTS,
@@ -70,10 +70,10 @@ def main() -> None:
         rng=SEED,
     )
 
-    frequencies, eigenspectra = multitaper_eigenspectra(
+    frequencies, eigencoeffs = multitaper_eigencoefficients(
         np.stack([x, y]), fs=FS, time_half_bandwidth=TIME_HALF_BANDWIDTH
     )
-    csm = cross_spectral_matrix(eigenspectra)
+    csm = cross_spectral_matrix(eigencoeffs)
     s_xx_emp = np.real(csm[:, 0, 0])
     s_yy_emp = np.real(csm[:, 1, 1])
     s_xy_emp = csm[:, 0, 1]

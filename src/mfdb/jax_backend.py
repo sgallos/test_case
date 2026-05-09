@@ -5,7 +5,7 @@ Optional. Available when the ``jax`` extra is installed
 :mod:`mfdb.core` but takes :class:`jax.Array` PRNG keys instead of NumPy
 :class:`numpy.random.Generator` instances. The functions are pure and
 amenable to :func:`jax.jit`, :func:`jax.vmap`, and :func:`jax.grad`, with the
-exception of :func:`multitaper_eigenspectra`, which calls into SciPy to
+exception of :func:`multitaper_eigencoefficients`, which calls into SciPy to
 compute the DPSS tapers (host-side, one-shot).
 
 Notes
@@ -25,14 +25,14 @@ from .core import MFDBResult
 
 __all__ = [
     "MFDBResult",
-    "bootstrap_eigenspectra",
+    "bootstrap_eigencoefficients",
     "cross_spectral_matrix",
     "matrix_fractional_power",
     "mfdb_coherence",
     "mfdb_spectrum",
-    "multitaper_eigenspectra",
+    "multitaper_eigencoefficients",
     "standardize_residuals",
-    "whiten_eigenspectra",
+    "whiten_eigencoefficients",
 ]
 
 
@@ -40,20 +40,20 @@ _EIGENVALUE_FLOOR: float = 1e-12
 
 
 # ---------------------------------------------------------------------------
-# Stage 1 -- multitaper eigenspectra
+# Stage 1 -- multitaper eigencoefficients
 # ---------------------------------------------------------------------------
 
 
-def multitaper_eigenspectra(
+def multitaper_eigencoefficients(
     signals: jax.Array,
     *,
     fs: float,
     time_half_bandwidth: float = 4.0,
     n_tapers: int | None = None,
 ) -> tuple[jax.Array, jax.Array]:
-    """Compute multitaper eigenspectra of one or more aligned real signals.
+    """Compute multitaper eigencoefficients of one or more aligned real signals.
 
-    Mirror of :func:`mfdb.core.multitaper_eigenspectra`. The DPSS tapers are
+    Mirror of :func:`mfdb.core.multitaper_eigencoefficients`. The DPSS tapers are
     computed once on the host (via :func:`scipy.signal.windows.dpss`) and
     transferred to the JAX device.
 
@@ -72,7 +72,7 @@ def multitaper_eigenspectra(
     -------
     frequencies : jax.Array
         Shape ``(n_frequencies,)`` with ``n_frequencies = n_time // 2 + 1``.
-    eigenspectra : jax.Array
+    eigencoefficients : jax.Array
         Shape ``(n_signals, n_tapers, n_frequencies)``.
     """
     if signals.ndim == 1:
@@ -96,9 +96,9 @@ def multitaper_eigenspectra(
 
     tapers = jnp.asarray(dpss(n_time, time_half_bandwidth, n_tapers))
     tapered = signals[:, jnp.newaxis, :] * tapers[jnp.newaxis, :, :]
-    eigenspectra = jnp.fft.rfft(tapered, axis=-1)
+    eigencoeffs = jnp.fft.rfft(tapered, axis=-1)
     frequencies = jnp.fft.rfftfreq(n_time, d=1.0 / fs)
-    return frequencies, eigenspectra
+    return frequencies, eigencoeffs
 
 
 # ---------------------------------------------------------------------------
@@ -106,10 +106,10 @@ def multitaper_eigenspectra(
 # ---------------------------------------------------------------------------
 
 
-def cross_spectral_matrix(eigenspectra: jax.Array) -> jax.Array:
+def cross_spectral_matrix(eigencoeffs: jax.Array) -> jax.Array:
     """JAX mirror of :func:`mfdb.core.cross_spectral_matrix`."""
-    n_tapers = eigenspectra.shape[1]
-    j = jnp.transpose(eigenspectra, (2, 0, 1))
+    n_tapers = eigencoeffs.shape[1]
+    j = jnp.transpose(eigencoeffs, (2, 0, 1))
     j_h = jnp.conj(jnp.swapaxes(j, -1, -2))
     return (j @ j_h) / n_tapers
 
@@ -129,9 +129,9 @@ def matrix_fractional_power(
     return eigenvectors @ diag_power @ eigenvectors_h
 
 
-def whiten_eigenspectra(eigenspectra: jax.Array, csm_inv_sqrt: jax.Array) -> jax.Array:
-    """JAX mirror of :func:`mfdb.core.whiten_eigenspectra`."""
-    j = jnp.transpose(eigenspectra, (2, 1, 0))
+def whiten_eigencoefficients(eigencoeffs: jax.Array, csm_inv_sqrt: jax.Array) -> jax.Array:
+    """JAX mirror of :func:`mfdb.core.whiten_eigencoefficients`."""
+    j = jnp.transpose(eigencoeffs, (2, 1, 0))
     j_vecs = j[..., jnp.newaxis]
     csm_expanded = csm_inv_sqrt[:, jnp.newaxis, :, :]
     residuals = csm_expanded @ j_vecs
@@ -150,13 +150,13 @@ def standardize_residuals(residuals: jax.Array, *, epsilon: float = _EIGENVALUE_
 # ---------------------------------------------------------------------------
 
 
-def bootstrap_eigenspectra(
+def bootstrap_eigencoefficients(
     key: jax.Array,
     standardized_residuals: jax.Array,
     csm_sqrt: jax.Array,
     n_iterations: int,
 ) -> jax.Array:
-    """JAX mirror of :func:`mfdb.core.bootstrap_eigenspectra`."""
+    """JAX mirror of :func:`mfdb.core.bootstrap_eigencoefficients`."""
     _validate_n_iterations(n_iterations)
     n_frequencies, n_tapers, n_signals = standardized_residuals.shape
     flat = standardized_residuals.reshape(-1, n_signals)
@@ -173,11 +173,11 @@ def bootstrap_eigenspectra(
     return jnp.squeeze(j_boot, axis=-1)
 
 
-def _bootstrap_csm(bootstrap_eigs: jax.Array) -> jax.Array:
+def _bootstrap_csm(bootstrap_eigencoeffs: jax.Array) -> jax.Array:
     """JAX equivalent of :func:`mfdb.core._bootstrap_csm`."""
-    n_tapers = bootstrap_eigs.shape[-2]
-    j = jnp.swapaxes(bootstrap_eigs, -1, -2)
-    return (j @ jnp.conj(bootstrap_eigs)) / n_tapers
+    n_tapers = bootstrap_eigencoeffs.shape[-2]
+    j = jnp.swapaxes(bootstrap_eigencoeffs, -1, -2)
+    return (j @ jnp.conj(bootstrap_eigencoeffs)) / n_tapers
 
 
 def _coherence_from_csm(csm: jax.Array) -> jax.Array:
@@ -212,20 +212,20 @@ def mfdb_spectrum(
     """JAX mirror of :func:`mfdb.core.mfdb_spectrum`."""
     _validate_n_iterations(n_iterations)
     _validate_alpha(alpha)
-    frequencies, eigenspectra = multitaper_eigenspectra(
+    frequencies, eigencoeffs = multitaper_eigencoefficients(
         signal,
         fs=fs,
         time_half_bandwidth=time_half_bandwidth,
         n_tapers=n_tapers,
     )
-    csm = cross_spectral_matrix(eigenspectra)
+    csm = cross_spectral_matrix(eigencoeffs)
     csm_inv_sqrt = matrix_fractional_power(csm, power=-0.5)
     csm_sqrt = matrix_fractional_power(csm, power=0.5)
     point_estimate = jnp.real(csm[:, 0, 0])
-    residuals = whiten_eigenspectra(eigenspectra, csm_inv_sqrt)
+    residuals = whiten_eigencoefficients(eigencoeffs, csm_inv_sqrt)
     std_residuals = standardize_residuals(residuals)
-    bootstrap_eigs = bootstrap_eigenspectra(key, std_residuals, csm_sqrt, n_iterations)
-    csm_boot = _bootstrap_csm(bootstrap_eigs)
+    bootstrap_eigencoeffs = bootstrap_eigencoefficients(key, std_residuals, csm_sqrt, n_iterations)
+    csm_boot = _bootstrap_csm(bootstrap_eigencoeffs)
     samples = jnp.real(csm_boot[..., 0, 0])
     return _summarize(frequencies, point_estimate, samples, alpha, return_samples)
 
@@ -251,20 +251,20 @@ def mfdb_coherence(
             f"{signal_x.shape} and {signal_y.shape}."
         )
     signals = jnp.stack([signal_x, signal_y], axis=0)
-    frequencies, eigenspectra = multitaper_eigenspectra(
+    frequencies, eigencoeffs = multitaper_eigencoefficients(
         signals,
         fs=fs,
         time_half_bandwidth=time_half_bandwidth,
         n_tapers=n_tapers,
     )
-    csm = cross_spectral_matrix(eigenspectra)
+    csm = cross_spectral_matrix(eigencoeffs)
     csm_inv_sqrt = matrix_fractional_power(csm, power=-0.5)
     csm_sqrt = matrix_fractional_power(csm, power=0.5)
     point_estimate = _coherence_from_csm(csm)
-    residuals = whiten_eigenspectra(eigenspectra, csm_inv_sqrt)
+    residuals = whiten_eigencoefficients(eigencoeffs, csm_inv_sqrt)
     std_residuals = standardize_residuals(residuals)
-    bootstrap_eigs = bootstrap_eigenspectra(key, std_residuals, csm_sqrt, n_iterations)
-    csm_boot = _bootstrap_csm(bootstrap_eigs)
+    bootstrap_eigencoeffs = bootstrap_eigencoefficients(key, std_residuals, csm_sqrt, n_iterations)
+    csm_boot = _bootstrap_csm(bootstrap_eigencoeffs)
     samples = _coherence_from_csm(csm_boot)
     return _summarize(frequencies, point_estimate, samples, alpha, return_samples)
 
