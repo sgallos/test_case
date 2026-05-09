@@ -1,12 +1,13 @@
 """Figure S2 -- empirical coverage of MFDB CIs over a (n_time, NW) sweep.
 
-Computes mean empirical coverage of the 95% MFDB CI for the common-oscillator
-coherence (Fig. 1 model) across a grid of conditions. For each cell,
-``N_REALIZATIONS`` independent realizations of length ``n_time`` are drawn;
-the MFDB CI is computed using ``time_half_bandwidth = NW`` and the maximum
-recommended number of tapers :math:`M = \\lfloor 2 NW \\rfloor - 1`. Coverage
-is the fraction of CIs that contain the analytic coherence at each
-frequency, averaged over the positive-frequency band.
+Computes mean empirical coverage of the 95% MFDB CI for the three-rhythm
+bivariate process used in the main text (Fig. 1) across a grid of
+``(n_time, NW)`` conditions. For each cell, ``N_REALIZATIONS`` independent
+realizations of length ``n_time`` are drawn; the MFDB CI is computed
+using ``time_half_bandwidth = NW`` and the maximum recommended number of
+tapers :math:`M = \\lfloor 2 NW \\rfloor - 1`. Coverage is the fraction
+of CIs that contain the analytic coherence at each frequency, averaged
+over the positive-frequency band.
 
 Output: ``paper/figures/figureS2.{pdf,png}``.
 """
@@ -22,15 +23,14 @@ import numpy as np
 from mfdb.core import mfdb_coherence
 from mfdb.plotting import apply_paper_style
 from mfdb.simulation import (
-    common_oscillator_coherence,
-    generate_common_oscillator_signals,
+    KIM_BA_BROWN_AR6_COEFFICIENTS,
+    generate_three_rhythm_bivariate,
+    three_rhythm_coherence,
+    tune_band_variances,
 )
 
-FS: float = 200.0
-PEAK_FREQUENCY: float = 30.0
-AR_POLE_RADIUS: float = 0.85
-COMMON_INNOVATION_STD: float = 1.0
-PRIVATE_NOISE_STD: float = 0.5
+FS: float = 1.0
+BAND_CORRELATIONS: tuple[float, float, float] = (0.3, 0.0, 0.95)
 
 N_BOOTSTRAP: int = 300
 N_REALIZATIONS: int = 100
@@ -45,19 +45,24 @@ def _output_dir() -> Path:
     return Path(__file__).resolve().parent.parent / "paper" / "figures"
 
 
-def _condition_coverage(n_time: int, nw: float, base_seed: int) -> float:
+def _condition_coverage(
+    n_time: int,
+    nw: float,
+    base_seed: int,
+    *,
+    band_variances: np.ndarray,
+) -> float:
     """Mean empirical coverage at one (n_time, NW) condition."""
     truth: np.ndarray | None = None
     covered_total = 0.0
     for i in range(N_REALIZATIONS):
         seed = base_seed + i
-        x, y = generate_common_oscillator_signals(
+        x, y = generate_three_rhythm_bivariate(
             n_time=n_time,
             fs=FS,
-            frequency=PEAK_FREQUENCY,
-            ar_pole_radius=AR_POLE_RADIUS,
-            common_innovation_std=COMMON_INNOVATION_STD,
-            private_noise_std=PRIVATE_NOISE_STD,
+            coefficients=KIM_BA_BROWN_AR6_COEFFICIENTS,
+            band_correlations=BAND_CORRELATIONS,
+            band_variances=band_variances,
             rng=seed,
         )
         result = mfdb_coherence(
@@ -70,13 +75,12 @@ def _condition_coverage(n_time: int, nw: float, base_seed: int) -> float:
             rng=seed,
         )
         if truth is None:
-            truth = common_oscillator_coherence(
+            truth = three_rhythm_coherence(
+                KIM_BA_BROWN_AR6_COEFFICIENTS,
                 result.frequencies,
+                np.asarray(BAND_CORRELATIONS),
                 fs=FS,
-                frequency=PEAK_FREQUENCY,
-                ar_pole_radius=AR_POLE_RADIUS,
-                common_innovation_std=COMMON_INNOVATION_STD,
-                private_noise_std=PRIVATE_NOISE_STD,
+                band_variances=band_variances,
             )
         covered = (result.ci_lower <= truth) & (truth <= result.ci_upper)
         covered_total += float(covered.mean())
@@ -88,16 +92,21 @@ def main() -> None:
     output_dir = _output_dir()
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    band_variances = tune_band_variances(KIM_BA_BROWN_AR6_COEFFICIENTS, fs=FS)
+
     grid = np.empty((len(NW_GRID), len(N_TIME_GRID)))
     seed = COVERAGE_BASE_SEED
     start = time.time()
     for i, nw in enumerate(NW_GRID):
         for j, n_time in enumerate(N_TIME_GRID):
-            grid[i, j] = _condition_coverage(n_time=n_time, nw=nw, base_seed=seed)
+            grid[i, j] = _condition_coverage(
+                n_time=n_time, nw=nw, base_seed=seed, band_variances=band_variances
+            )
             seed += N_REALIZATIONS
             print(
                 f"  NW={nw:.1f} n_time={n_time:>5d}  "
-                f"coverage={grid[i, j]:.3f}  ({time.time() - start:6.1f}s)"
+                f"coverage={grid[i, j]:.3f}  ({time.time() - start:6.1f}s)",
+                flush=True,
             )
 
     fig, ax = plt.subplots(figsize=(3.5, 2.6))

@@ -140,56 +140,66 @@ $2\times2$ cross-spectral matrix with the corresponding $n \times n$ matrix.
 % --- IV. Results -----------------------------------------------------------
 \section{Results}
 \label{sec:results}
-\subsection{Common-oscillator simulation}
-\label{sec:common-osc}
-To validate the bivariate MFDB on a process with a sharp, frequency-localised
-coherence peak we use a common-oscillator model: a single narrowband driver
-$u_t$ shared by both observed channels, plus independent broadband noise on
-each. The driver is an AR(2) process whose complex-conjugate poles
-$r e^{\pm i 2\pi f_0 / f_s}$ place a peak at frequency $f_0$ with width
-controlled by $r \to 1$,
+\subsection{Three-rhythm bivariate simulation}
+\label{sec:three-rhythm}
+To validate the bivariate MFDB on a process with frequency-dependent
+coherence we factor the AR(6) characteristic polynomial of Kim, Ba, and
+Brown (Eq.~12 of \cite{kim2018mfdb}) into three AR(2) factors,
 \begin{equation}
-  u_t = 2 r \cos\!\left(\tfrac{2\pi f_0}{f_s}\right) u_{t-1} - r^2\, u_{t-2}
-        + \eta_t, \quad \eta_t \sim \mathcal{N}(0, \sigma_{\eta}^2),
+  A(B) = \prod_{i=1}^{3} A_i(B),
+  \quad A_i(B) = 1 - 2 r_i \cos\theta_i\, B + r_i^2\, B^2,
+  \label{eq:ar6-factor}
 \end{equation}
-with
+with peaks at $f_i = \theta_i / (2\pi) \approx \{0.05, 0.15, 0.175\}$
+cycles/sample. Each rhythm is driven by its own bivariate Gaussian
+innovation,
 \begin{equation}
-  x_t = u_t + \varepsilon_t^x, \qquad y_t = u_t + \varepsilon_t^y,
-  \quad \varepsilon_t^{x,y} \sim \mathcal{N}(0, \sigma_{\varepsilon}^2)
+  \begin{pmatrix} \varepsilon_{i,t}^x \\ \varepsilon_{i,t}^y \end{pmatrix}
+  \sim \mathcal{N}\!\left(\mathbf{0},\,
+    \sigma_i^2 \begin{bmatrix} 1 & \rho_i \\ \rho_i & 1 \end{bmatrix}\right),
 \end{equation}
-mutually independent and independent of $u_t$. The cross-spectral matrix is
-$S_{xx}(f) = S_{yy}(f) = S_u(f) + \sigma_{\varepsilon}^2$,
-$S_{xy}(f) = S_u(f)$, so the analytic magnitude-squared coherence is
+independent across bands and time. The two channels are formed by summing
+the band-filtered AR(2) outputs,
 \begin{equation}
-  C_{XY}(f) = \left( \frac{S_u(f)}{S_u(f) + \sigma_{\varepsilon}^2} \right)^{\!2}.
-  \label{eq:common-osc-coh}
+  x_t = \sum_{i=1}^3 \frac{1}{A_i(B)}\,\varepsilon_{i,t}^x ,
+  \quad y_t = \sum_{i=1}^3 \frac{1}{A_i(B)}\,\varepsilon_{i,t}^y .
+  \label{eq:three-rhythm}
 \end{equation}
-This profile peaks at $f_0$ and decays toward zero away from the peak, with
-floor height set by the SNR $S_u/\sigma_{\varepsilon}^2$.
+The per-band variances $\sigma_i^2$ are tuned by non-negative least
+squares so the marginal $S_{xx}(f) = \sum_i \sigma_i^2 / |A_i(f)|^2$
+matches the AR(6) spectrum at the three peaks; the resulting fit is
+within $2\%$ of the AR(6) spectrum at each peak (Supplement~S3).
 
-We generated $N=4096$ samples at $f_s = 200$\,Hz with $f_0 = 30$\,Hz, $r =
-0.85$, $\sigma_{\eta} = 1$, $\sigma_{\varepsilon} = 0.5$. Multitaper estimates
-used $NW=4$ ($M=7$ tapers); the bootstrap used $B=500$ replicates. The 95\%
-MFDB CI tracks the theoretical coherence across the spectrum
-(Fig.~\ref{fig:common-osc}), bracketing the peak at $f_0$ and the
-near-zero floor in the high-frequency band. Averaged over 200 independent
-realizations and over frequency, the empirical coverage of the 95\% CI
-follows the same pattern observed in the broader sweep
-(Supplement~S2): coverage approaches the nominal 95\% as the time-half-
-bandwidth product $NW$ grows.
+The cross-spectrum is $S_{xy}(f) = \sum_i \rho_i \sigma_i^2 / |A_i(f)|^2$
+and, since the AR(2) factors share comparable bandwidth and only one
+band dominates near each peak, the analytic magnitude-squared coherence is
+\begin{equation}
+  C_{XY}(f) = \frac{|S_{xy}(f)|^2}{S_{xx}(f)\, S_{yy}(f)},
+  \quad C_{XY}(f_i) \approx \rho_i^2 .
+\end{equation}
+We assign $(\rho_1, \rho_2, \rho_3) = (0.30, 0, 0.95)$, giving a weakly
+coherent low-frequency rhythm, an independent middle rhythm, and a
+strongly coherent high-frequency rhythm.
+
+We generated $N=4096$ samples per realization. Multitaper estimates used
+$NW=4$ ($M=7$ tapers); the bootstrap used $B=500$ replicates. The 95\%
+MFDB CI tracks the theoretical band-specific coherence across the
+spectrum (Fig.~\ref{fig:three-rhythm}). Averaged over 200 independent
+realizations and over frequency, empirical CI coverage follows the same
+pattern observed in the broader sweep (Supplement~S2).
 
 \begin{figure}[t]
   \centering
   \includegraphics[width=\columnwidth]{figures/figure01.pdf}
-  \caption{MFDB-based CIs for magnitude-squared coherence of two signals
-    sharing a narrowband AR(2) common driver at $f_0 = 30$\,Hz
-    (\eqref{eq:common-osc-coh}). Solid line: point estimate; shaded band:
-    95\% MFDB CI from $B=500$ bootstrap replicates of one $N=4096$
-    realization at $f_s = 200$\,Hz; dashed line: analytic coherence; dotted
-    vertical line: $f_0$. Inset: empirical coverage rate of the 95\% CI
-    over 200 independent realizations; dashed horizontal line at the nominal
-    level.}
-  \label{fig:common-osc}
+  \caption{MFDB-based CIs for magnitude-squared coherence of the
+    three-rhythm bivariate process (\eqref{eq:three-rhythm}). Solid line:
+    MFDB point estimate; shaded band: 95\% MFDB CI from $B=500$ bootstrap
+    replicates of one $N=4096$ realization; dashed line: analytic
+    coherence; dotted vertical lines: AR(2) peak frequencies, annotated
+    with the assigned innovation correlation~$\rho_i$. Inset: empirical
+    coverage of the 95\% CI over 200 independent realizations; dashed
+    horizontal line at the nominal level.}
+  \label{fig:three-rhythm}
 \end{figure}
 
 \subsection{Application to real data}

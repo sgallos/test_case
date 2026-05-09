@@ -10,20 +10,37 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 ### Added
 
 - Generic `MFDBResult` dataclass shared between NumPy and JAX backends.
+- **Three-rhythm bivariate simulation** (`generate_three_rhythm_bivariate`,
+  `three_rhythm_marginal_spectrum`, `three_rhythm_coherence`,
+  `factor_ar_polynomial`, `tune_band_variances`) that factors the
+  Kim-Ba-Brown AR(6) polynomial into three AR(2) rhythms and drives each
+  with bivariate Gaussian innovations of band-specific cross-correlation,
+  giving frequency-dependent coherence (weak / independent / strong
+  across the three peaks). Per-band variances are tuned by non-negative
+  least squares so the marginal spectrum matches the AR(6) spectrum at
+  each peak within ~2%. Used in Fig. 1 and Fig. S2; verified via the new
+  Fig. S3.
 - Common-oscillator simulation (`generate_common_oscillator_signals`,
-  `common_oscillator_coherence`) with a clean analytic coherence peak at a
-  user-chosen frequency. Recommended figure parameters use a moderate AR(2)
-  pole radius (`r = 0.85`) and a low private-noise standard deviation
-  (`sigma_eps = 0.5`); peaks sharper than that produce multitaper leakage
-  that biases the bootstrap CIs.
+  `common_oscillator_coherence`) retained alongside the three-rhythm sim
+  for users who want a single-frequency coherence peak.
 - Multitaper jackknife baseline (`mfdb.jackknife.jackknife_spectrum`) for
   comparison against MFDB CIs in the AR(6) replication.
 - Zero-power guards in `_coherence_from_csm` (denominator floor + clip to
   `[0, 1]`) for both NumPy and JAX implementations.
-- Tests covering CSM Hermitian/PSD properties, fractional-power round-trip,
-  whitened-residual identity covariance, JAX-NumPy parity, jackknife
-  width-vs-taper-count monotonicity, and shape-vs-truth verification on the
-  VAR(1) and common-oscillator analytic spectra.
+- Input validation for `alpha` and `n_iterations` in `mfdb_spectrum`,
+  `mfdb_coherence`, and `jackknife_spectrum`.
+- Tests covering CSM Hermitian/PSD properties, fractional-power
+  round-trip, whitened-residual identity covariance, JAX-NumPy parity,
+  jackknife width-vs-taper-count monotonicity, and the new three-rhythm
+  factorisation, variance tuning, analytic-vs-empirical match for both
+  spectrum and coherence at the AR(2) peaks.
+
+### Changed
+
+- Fig. 1 (main paper) now uses the three-rhythm bivariate simulation in
+  place of the common-oscillator simulation. Fig. S2 (coverage sweep)
+  similarly. Common-oscillator code stays in the package but is no
+  longer used in the paper.
 
 ## [0.1.0] - 2026-05-09
 

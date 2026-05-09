@@ -1,21 +1,23 @@
-"""Figure 1 -- common-oscillator validation of the MFDB coherence procedure.
+r"""Figure 1 -- three-rhythm bivariate validation of the MFDB coherence procedure.
 
-Two stationary signals share a narrowband AR(2) common driver and add
-independent broadband noise:
+The bivariate signal is constructed by factoring the Kim-Ba-Brown AR(6)
+polynomial into three AR(2) rhythms (peak frequencies near 0.05, 0.15,
+0.175 cyc/sample) and driving each band with bivariate Gaussian noise of
+fixed cross-correlation:
 
-.. math::
+- low band (f ~ 0.05): rho = 0.30  -> coherence ~ 0.09
+- mid band (f ~ 0.15): rho = 0.00  -> independent
+- high band (f ~ 0.175): rho = 0.95 -> coherence ~ 0.90
 
-    u_t = 2 r \\cos(2\\pi f_0 / f_s)\\, u_{t-1} - r^2\\, u_{t-2} + \\eta_t,
-    \\quad x_t = u_t + \\varepsilon^x_t, \\quad y_t = u_t + \\varepsilon^y_t.
-
-The theoretical magnitude-squared coherence is
-:math:`(S_u(f) / (S_u(f) + \\sigma_{\\varepsilon}^2))^2`, which peaks at
-:math:`f_0` and decays toward zero away from the peak. The figure shows
-how the MFDB CI tracks this peaked profile.
+Per-band innovation variances are tuned by non-negative least squares so
+the marginal spectrum approximates the AR(6) spectrum at the peaks
+(Supplement S3 verifies the match). MFDB CIs should track the theoretical
+band-specific coherence.
 
 Layout: a single panel showing the coherence point estimate, 95% MFDB CI,
-and analytic ground truth, with an inset reporting empirical coverage of
-the 95% CI computed across many independent realizations.
+and analytic ground truth, with vertical guides at each AR(2) peak
+annotated with rho. Inset reports empirical coverage of the 95% CI over
+N independent realizations.
 
 Outputs: ``paper/figures/figure01.{pdf,png}``.
 """
@@ -30,40 +32,38 @@ import numpy as np
 from mfdb.core import mfdb_coherence
 from mfdb.plotting import OKABE_ITO, apply_paper_style, plot_coherence
 from mfdb.simulation import (
-    common_oscillator_coherence,
-    generate_common_oscillator_signals,
+    KIM_BA_BROWN_AR6_COEFFICIENTS,
+    factor_ar_polynomial,
+    generate_three_rhythm_bivariate,
+    three_rhythm_coherence,
+    tune_band_variances,
 )
 
-FS: float = 200.0
-PEAK_FREQUENCY: float = 30.0  # Hz
-# r = 0.85 keeps the AR(2) peak narrowband but broad enough that the multitaper
-# estimator with NW = 4 resolves the full peak without leakage-driven bias on
-# off-peak frequencies. sigma_eps = 0.5 gives a peak coherence near 0.97 with
-# a near-zero baseline.
-AR_POLE_RADIUS: float = 0.85
-COMMON_INNOVATION_STD: float = 1.0
-PRIVATE_NOISE_STD: float = 0.5
-N_TIME: int = 4096
+FS: float = 1.0
+N_TIME: int = 8192  # AR(6) peaks are narrow (r ~ 0.99); long N keeps CIs visible
 N_BOOTSTRAP: int = 500
 N_REALIZATIONS_FOR_COVERAGE: int = 200
-TIME_HALF_BANDWIDTH: float = 4.0
+TIME_HALF_BANDWIDTH: float = 6.0  # NW=6 (M=11 tapers) resolves AR(2) peaks better
+BAND_CORRELATIONS: tuple[float, float, float] = (0.3, 0.0, 0.95)
 ALPHA: float = 0.05
-DISPLAY_REALIZATION_SEED: int = 10  # representative realization (peak CI covers truth)
+DISPLAY_REALIZATION_SEED: int = 10  # representative -- peak CI covers truth
 COVERAGE_BASE_SEED: int = 1000
+# Restrict the x-axis to the band where AR(6) has appreciable power so the
+# three peaks are visible without the noisy tail dominating the figure.
+XLIM_HZ: tuple[float, float] = (0.0, 0.30)
 
 
 def _output_dir() -> Path:
     return Path(__file__).resolve().parent.parent / "paper" / "figures"
 
 
-def _simulate_pair(seed: int) -> tuple[np.ndarray, np.ndarray]:
-    x, y = generate_common_oscillator_signals(
+def _simulate_pair(seed: int, *, band_variances: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    x, y = generate_three_rhythm_bivariate(
         n_time=N_TIME,
         fs=FS,
-        frequency=PEAK_FREQUENCY,
-        ar_pole_radius=AR_POLE_RADIUS,
-        common_innovation_std=COMMON_INNOVATION_STD,
-        private_noise_std=PRIVATE_NOISE_STD,
+        coefficients=KIM_BA_BROWN_AR6_COEFFICIENTS,
+        band_correlations=BAND_CORRELATIONS,
+        band_variances=band_variances,
         rng=seed,
     )
     return x, y
@@ -72,6 +72,7 @@ def _simulate_pair(seed: int) -> tuple[np.ndarray, np.ndarray]:
 def _run_coverage_analysis(
     truth: np.ndarray,
     *,
+    band_variances: np.ndarray,
     n_realizations: int,
     base_seed: int,
 ) -> np.ndarray:
@@ -79,7 +80,7 @@ def _run_coverage_analysis(
     covered = np.empty((n_realizations, truth.shape[0]), dtype=bool)
     for i in range(n_realizations):
         seed = base_seed + i
-        x, y = _simulate_pair(seed)
+        x, y = _simulate_pair(seed, band_variances=band_variances)
         result = mfdb_coherence(
             x,
             y,
@@ -98,8 +99,12 @@ def main() -> None:
     output_dir = _output_dir()
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    bands = factor_ar_polynomial(KIM_BA_BROWN_AR6_COEFFICIENTS)
+    peak_freqs = bands[:, 1] / (2.0 * np.pi)
+    band_variances = tune_band_variances(KIM_BA_BROWN_AR6_COEFFICIENTS, fs=FS)
+
     # --- Main panel: one example realization. ---
-    x, y = _simulate_pair(DISPLAY_REALIZATION_SEED)
+    x, y = _simulate_pair(DISPLAY_REALIZATION_SEED, band_variances=band_variances)
     result = mfdb_coherence(
         x,
         y,
@@ -109,13 +114,12 @@ def main() -> None:
         time_half_bandwidth=TIME_HALF_BANDWIDTH,
         rng=DISPLAY_REALIZATION_SEED,
     )
-    truth = common_oscillator_coherence(
+    truth = three_rhythm_coherence(
+        KIM_BA_BROWN_AR6_COEFFICIENTS,
         result.frequencies,
+        np.asarray(BAND_CORRELATIONS),
         fs=FS,
-        frequency=PEAK_FREQUENCY,
-        ar_pole_radius=AR_POLE_RADIUS,
-        common_innovation_std=COMMON_INNOVATION_STD,
-        private_noise_std=PRIVATE_NOISE_STD,
+        band_variances=band_variances,
     )
 
     fig, ax = plt.subplots(figsize=(3.5, 2.6))
@@ -128,10 +132,24 @@ def main() -> None:
         truth_color=OKABE_ITO["black"],
         truth_label="Theoretical",
     )
-    ax.axvline(PEAK_FREQUENCY, color=OKABE_ITO["bluish_green"], linestyle=":", linewidth=0.6)
-    ax.legend(frameon=False, loc="upper right", fontsize=6)
-    ax.set_xlim(0.0, FS / 2.0)
-    ax.set_xlabel("Frequency (Hz)")
+    # Stagger labels vertically when adjacent peaks (mid/high) are close together
+    # so the rho annotations do not overlap.
+    label_offsets = (1.02, 1.02, 1.08)
+    for f0, rho, offset in zip(peak_freqs, BAND_CORRELATIONS, label_offsets, strict=True):
+        ax.axvline(f0, color=OKABE_ITO["bluish_green"], linestyle=":", linewidth=0.5)
+        ax.text(
+            f0,
+            offset,
+            f"$\\rho={rho:.2f}$",
+            ha="center",
+            va="bottom",
+            fontsize=6,
+            color=OKABE_ITO["bluish_green"],
+        )
+    ax.legend(frameon=False, loc="center left", fontsize=6, bbox_to_anchor=(0.02, 0.55))
+    ax.set_xlim(*XLIM_HZ)
+    ax.set_xticks(np.linspace(XLIM_HZ[0], XLIM_HZ[1], 4))
+    ax.set_xlabel("Frequency (cycles/sample)")
 
     # --- Inset: empirical coverage rate. ---
     print(
@@ -140,19 +158,20 @@ def main() -> None:
     )
     coverage = _run_coverage_analysis(
         truth,
+        band_variances=band_variances,
         n_realizations=N_REALIZATIONS_FOR_COVERAGE,
         base_seed=COVERAGE_BASE_SEED,
     )
 
-    inset = ax.inset_axes((0.12, 0.13, 0.42, 0.32))
+    inset = ax.inset_axes((0.55, 0.12, 0.40, 0.28))
     inset.plot(result.frequencies, coverage, color=OKABE_ITO["vermillion"], linewidth=0.8)
     inset.axhline(1.0 - ALPHA, color=OKABE_ITO["black"], linestyle="--", linewidth=0.6)
-    inset.set_xlim(0.0, FS / 2.0)
-    inset.set_ylim(0.6, 1.0)
-    inset.set_xticks([0, int(FS / 4), int(FS / 2)])
-    inset.set_yticks([0.6, 0.8, 1.0])
+    inset.set_xlim(*XLIM_HZ)
+    inset.set_ylim(0.5, 1.0)
+    inset.set_xticks(np.linspace(XLIM_HZ[0], XLIM_HZ[1], 3))
+    inset.set_yticks([0.5, 0.75, 1.0])
     inset.tick_params(labelsize=5.5, pad=1.5)
-    inset.set_xlabel("Frequency (Hz)", fontsize=6, labelpad=1.5)
+    inset.set_xlabel("Frequency", fontsize=6, labelpad=1.5)
     inset.set_ylabel("Coverage", fontsize=6, labelpad=1.5)
 
     pdf_path = output_dir / "figure01.pdf"
@@ -161,14 +180,15 @@ def main() -> None:
     fig.savefig(png_path, dpi=300)
     plt.close(fig)
 
-    peak_idx = int(np.argmin(np.abs(result.frequencies - PEAK_FREQUENCY)))
     print(f"Saved {pdf_path}")
     print(f"Saved {png_path}")
-    print(
-        f"Truth at f={PEAK_FREQUENCY:.1f} Hz: {truth[peak_idx]:.3f} "
-        f"| MFDB estimate: {result.point_estimate[peak_idx]:.3f} "
-        f"| 95% CI: [{result.ci_lower[peak_idx]:.3f}, {result.ci_upper[peak_idx]:.3f}]"
-    )
+    for f0, rho in zip(peak_freqs, BAND_CORRELATIONS, strict=True):
+        i = int(np.argmin(np.abs(result.frequencies - f0)))
+        print(
+            f"  f={f0:.3f}: truth={truth[i]:.3f} (rho^2={rho**2:.3f}) | "
+            f"MFDB={result.point_estimate[i]:.3f} | "
+            f"95% CI=[{result.ci_lower[i]:.3f}, {result.ci_upper[i]:.3f}]"
+        )
     print(f"Mean empirical coverage: {coverage.mean():.3f} (nominal {1.0 - ALPHA:.2f})")
 
 
