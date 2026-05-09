@@ -50,7 +50,9 @@ process of the main text (\S III, with
 $(\rho_1, \rho_2, \rho_3) = (0.30, 0, 0.95)$ at the AR(2) peak
 frequencies $\{0.05, 0.15, 0.175\}$ cycles/sample) and computed the 95\%
 MFDB CI ($B=300$). Mean coverage at each frequency was averaged across
-the positive-frequency band. Empirical coverage is essentially flat in
+the interior bins of the rFFT (excluding DC and Nyquist, where the
+Fourier coefficients are real-only and the bivariate whitening is
+ill-conditioned). Empirical coverage is essentially flat in
 $N$ but increases monotonically with $NW$, suggesting that the CIs are
 mildly anti-conservative at low time-half-bandwidth and that increasing
 $NW$ (i.e., using more tapers and a wider spectral window) is the

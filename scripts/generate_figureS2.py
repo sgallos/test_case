@@ -6,8 +6,10 @@ bivariate process used in the main text (Fig. 1) across a grid of
 realizations of length ``n_time`` are drawn; the MFDB CI is computed
 using ``time_half_bandwidth = NW`` and the maximum recommended number of
 tapers :math:`M = \\lfloor 2 NW \\rfloor - 1`. Coverage is the fraction
-of CIs that contain the analytic coherence at each frequency, averaged
-over the positive-frequency band.
+of CIs that contain the analytic coherence at each interior frequency
+bin (DC and the Nyquist bin are excluded because they correspond to
+real-only Fourier coefficients and the bivariate MFDB whitening is
+ill-conditioned there).
 
 Output: ``paper/figures/figureS2.{pdf,png}``.
 """
@@ -83,7 +85,9 @@ def _condition_coverage(
                 band_variances=band_variances,
             )
         covered = (result.ci_lower <= truth) & (truth <= result.ci_upper)
-        covered_total += float(covered.mean())
+        # Drop DC and Nyquist bins (real-only Fourier coefficients) so
+        # the average is over interior frequency bins only.
+        covered_total += float(covered[1:-1].mean())
     return covered_total / N_REALIZATIONS
 
 

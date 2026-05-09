@@ -251,6 +251,27 @@ class TestThreeRhythm:
         with pytest.raises(ValueError, match=">= 1"):
             generate_three_rhythm_bivariate(n_time=0, fs=1.0)
 
+    def test_generate_three_rhythm_rejects_bad_band_variances_shape(self) -> None:
+        with pytest.raises(ValueError, match=r"band_variances must have shape \(3,\)"):
+            generate_three_rhythm_bivariate(
+                n_time=64, fs=1.0, band_variances=np.array([1.0, 1.0]), rng=0
+            )
+        with pytest.raises(ValueError, match=r"band_variances must have shape \(3,\)"):
+            generate_three_rhythm_bivariate(
+                n_time=64, fs=1.0, band_variances=np.array([1.0, 1.0, 1.0, 1.0]), rng=0
+            )
+
+    def test_three_rhythm_coherence_rejects_bad_band_variances_shape(self) -> None:
+        freqs = np.linspace(0.0, 0.5, 32, endpoint=False)
+        with pytest.raises(ValueError, match=r"band_variances must have shape \(3,\)"):
+            three_rhythm_coherence(
+                KIM_BA_BROWN_AR6_COEFFICIENTS,
+                freqs,
+                np.array([0.3, 0.0, 0.95]),
+                fs=1.0,
+                band_variances=np.array([1.0, 1.0]),
+            )
+
     @pytest.mark.slow
     def test_empirical_marginal_matches_theory(self) -> None:
         """Long realization's multitaper PSD should track three-rhythm theory."""

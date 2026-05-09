@@ -181,8 +181,8 @@ We assign $(\rho_1, \rho_2, \rho_3) = (0.30, 0, 0.95)$, giving a weakly
 coherent low-frequency rhythm, an independent middle rhythm, and a
 strongly coherent high-frequency rhythm.
 
-We generated $N=4096$ samples per realization. Multitaper estimates used
-$NW=4$ ($M=7$ tapers); the bootstrap used $B=500$ replicates. The 95\%
+We generated $N=8192$ samples per realization. Multitaper estimates used
+$NW=6$ ($M=11$ tapers); the bootstrap used $B=500$ replicates. The 95\%
 MFDB CI tracks the theoretical band-specific coherence across the
 spectrum (Fig.~\ref{fig:three-rhythm}). Averaged over 200 independent
 realizations and over frequency, empirical CI coverage follows the same
@@ -194,11 +194,12 @@ pattern observed in the broader sweep (Supplement~S2).
   \caption{MFDB-based CIs for magnitude-squared coherence of the
     three-rhythm bivariate process (\eqref{eq:three-rhythm}). Solid line:
     MFDB point estimate; shaded band: 95\% MFDB CI from $B=500$ bootstrap
-    replicates of one $N=4096$ realization; dashed line: analytic
-    coherence; dotted vertical lines: AR(2) peak frequencies, annotated
-    with the assigned innovation correlation~$\rho_i$. Inset: empirical
-    coverage of the 95\% CI over 200 independent realizations; dashed
-    horizontal line at the nominal level.}
+    replicates of one $N=8192$ realization at $NW=6$ ($M=11$ tapers);
+    dashed line: analytic coherence; dotted vertical lines: AR(2) peak
+    frequencies, annotated with the assigned innovation
+    correlation~$\rho_i$. Inset: empirical coverage of the 95\% CI over
+    200 independent realizations; dashed horizontal line at the nominal
+    level.}
   \label{fig:three-rhythm}
 \end{figure}
 

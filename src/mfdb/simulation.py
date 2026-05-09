@@ -752,6 +752,10 @@ def three_rhythm_coherence(
             coefficients, fs=fs, innovation_variance=innovation_variance
         )
     band_variances = np.asarray(band_variances, dtype=float)
+    if band_variances.shape != (bands.shape[0],):
+        raise ValueError(
+            f"band_variances must have shape ({bands.shape[0]},), got {band_variances.shape}."
+        )
     band_predictors = _ar2_spectrum_per_band(bands, frequencies, fs=fs)
 
     s_xx = band_variances @ band_predictors
@@ -851,6 +855,10 @@ def generate_three_rhythm_bivariate(
             coefficients, fs=fs, innovation_variance=innovation_variance
         )
     band_variances = np.asarray(band_variances, dtype=float)
+    if band_variances.shape != (n_bands,):
+        raise ValueError(
+            f"band_variances must have shape ({n_bands},), got {band_variances.shape}."
+        )
 
     generator = _as_generator(rng)
     band_rngs = generator.spawn(n_bands)
