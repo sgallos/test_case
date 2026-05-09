@@ -272,6 +272,51 @@ class TestThreeRhythm:
                 band_variances=np.array([1.0, 1.0]),
             )
 
+    @pytest.mark.parametrize(
+        ("bad_variances", "match"),
+        [
+            (np.array([1.0, -1.0, 1.0]), "non-negative"),
+            (np.array([1.0, np.nan, 1.0]), "finite"),
+            (np.array([1.0, np.inf, 1.0]), "finite"),
+        ],
+    )
+    def test_three_rhythm_coherence_rejects_invalid_band_variances(
+        self, bad_variances: np.ndarray, match: str
+    ) -> None:
+        freqs = np.linspace(0.0, 0.5, 32, endpoint=False)
+        with pytest.raises(ValueError, match=match):
+            three_rhythm_coherence(
+                KIM_BA_BROWN_AR6_COEFFICIENTS,
+                freqs,
+                np.array([0.3, 0.0, 0.95]),
+                fs=1.0,
+                band_variances=bad_variances,
+            )
+
+    @pytest.mark.parametrize(
+        ("bad_variances", "match"),
+        [
+            (np.array([1.0, -1.0, 1.0]), "non-negative"),
+            (np.array([1.0, np.nan, 1.0]), "finite"),
+            (np.array([1.0, np.inf, 1.0]), "finite"),
+        ],
+    )
+    def test_generate_three_rhythm_rejects_invalid_band_variances(
+        self, bad_variances: np.ndarray, match: str
+    ) -> None:
+        with pytest.raises(ValueError, match=match):
+            generate_three_rhythm_bivariate(n_time=64, fs=1.0, band_variances=bad_variances, rng=0)
+
+    def test_three_rhythm_marginal_spectrum_rejects_invalid_band_variances(self) -> None:
+        freqs = np.linspace(0.0, 0.5, 32, endpoint=False)
+        with pytest.raises(ValueError, match="non-negative"):
+            three_rhythm_marginal_spectrum(
+                KIM_BA_BROWN_AR6_COEFFICIENTS,
+                freqs,
+                fs=1.0,
+                band_variances=np.array([1.0, -1.0, 1.0]),
+            )
+
     @pytest.mark.slow
     def test_empirical_marginal_matches_theory(self) -> None:
         """Long realization's multitaper PSD should track three-rhythm theory."""

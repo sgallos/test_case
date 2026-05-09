@@ -546,6 +546,27 @@ def factor_ar_polynomial(
     return np.column_stack([radii, angles])
 
 
+def _validate_band_variances(
+    band_variances: NDArray[np.floating],
+    n_bands: int,
+) -> NDArray[np.floating]:
+    """Validate ``band_variances`` shape, finiteness, and non-negativity.
+
+    Variances must be a finite, non-negative 1-D array of length
+    ``n_bands``. Raises :class:`ValueError` otherwise.
+    """
+    band_variances = np.asarray(band_variances, dtype=float)
+    if band_variances.shape != (n_bands,):
+        raise ValueError(
+            f"band_variances must have shape ({n_bands},), got {band_variances.shape}."
+        )
+    if not np.all(np.isfinite(band_variances)):
+        raise ValueError(f"band_variances must be finite, got {band_variances}.")
+    if np.any(band_variances < 0.0):
+        raise ValueError(f"band_variances must be non-negative, got {band_variances}.")
+    return band_variances
+
+
 def _ar2_spectrum_per_band(
     bands: NDArray[np.floating],
     frequencies: NDArray[np.floating],
@@ -687,11 +708,7 @@ def three_rhythm_marginal_spectrum(
         band_variances = tune_band_variances(
             coefficients, fs=fs, innovation_variance=innovation_variance
         )
-    band_variances = np.asarray(band_variances, dtype=float)
-    if band_variances.shape != (bands.shape[0],):
-        raise ValueError(
-            f"band_variances must have shape ({bands.shape[0]},), got {band_variances.shape}."
-        )
+    band_variances = _validate_band_variances(band_variances, bands.shape[0])
     band_predictors = _ar2_spectrum_per_band(bands, frequencies, fs=fs)
     return band_variances @ band_predictors
 
@@ -751,11 +768,7 @@ def three_rhythm_coherence(
         band_variances = tune_band_variances(
             coefficients, fs=fs, innovation_variance=innovation_variance
         )
-    band_variances = np.asarray(band_variances, dtype=float)
-    if band_variances.shape != (bands.shape[0],):
-        raise ValueError(
-            f"band_variances must have shape ({bands.shape[0]},), got {band_variances.shape}."
-        )
+    band_variances = _validate_band_variances(band_variances, bands.shape[0])
     band_predictors = _ar2_spectrum_per_band(bands, frequencies, fs=fs)
 
     s_xx = band_variances @ band_predictors
@@ -854,11 +867,7 @@ def generate_three_rhythm_bivariate(
         band_variances = tune_band_variances(
             coefficients, fs=fs, innovation_variance=innovation_variance
         )
-    band_variances = np.asarray(band_variances, dtype=float)
-    if band_variances.shape != (n_bands,):
-        raise ValueError(
-            f"band_variances must have shape ({n_bands},), got {band_variances.shape}."
-        )
+    band_variances = _validate_band_variances(band_variances, n_bands)
 
     generator = _as_generator(rng)
     band_rngs = generator.spawn(n_bands)
