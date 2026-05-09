@@ -4,8 +4,8 @@ Runs the bivariate three-rhythm process at a grid of ``(N, NW, rho)``
 conditions and tallies, on three frequency masks ("low" / "null" /
 "high"):
 
-- MFDB pointwise coverage of the analytic coherence;
-- median MFDB CI width;
+- MFDB pointwise coverage of the analytic coherence and median CI width;
+- delete-one-taper jackknife coverage and median CI width;
 - classical Carter null-threshold rejection rate;
 - fraction of mask bins where the analytic coherence already exceeds
   the threshold (sanity check against confounding null and signal);
@@ -41,6 +41,7 @@ from mfdb.coherence_baselines import (
     fisher_z_coherence_interval,
 )
 from mfdb.core import mfdb_coherence
+from mfdb.jackknife import jackknife_coherence
 from mfdb.simulation import (
     KIM_BA_BROWN_AR6_COEFFICIENTS,
     factor_ar_polynomial,
@@ -56,10 +57,12 @@ BASE_SEED: int = 5000
 FREQ_BANDS: dict[str, tuple[float, float]] = {
     # AR(6) factors of KIM_BA_BROWN_AR6_COEFFICIENTS sit at f ≈ 0.05, 0.15, 0.175.
     # "low" covers band 1 (rho_1 = 0.3, fixed).
-    # "null" sits between bands 1 and 2 (rho_2 = 0.0 by construction).
+    # "null" brackets band 2 at f ≈ 0.15 (rho_2 = 0.0 by construction), so the
+    #   spectral component is non-trivial but the cross-spectral contribution
+    #   from band 2 is exactly zero -- the harder false-positive sanity check.
     # "high" covers band 3 (rho_3 swept by the benchmark).
     "low": (0.04, 0.08),
-    "null": (0.10, 0.13),
+    "null": (0.145, 0.155),
     "high": (0.16, 0.19),
 }
 
@@ -70,6 +73,8 @@ CSV_COLUMNS: tuple[str, ...] = (
     "band",
     "mfdb_coverage",
     "mfdb_width",
+    "jackknife_coverage",
+    "jackknife_width",
     "classical_rejection_rate",
     "truth_above_threshold",
     "fisherz_coverage",
@@ -87,6 +92,8 @@ class CellResult:
     band: str
     mfdb_coverage: float
     mfdb_width: float
+    jackknife_coverage: float
+    jackknife_width: float
     classical_rejection_rate: float
     truth_above_threshold: float
     fisherz_coverage: float
@@ -100,6 +107,8 @@ class CellResult:
             "band": self.band,
             "mfdb_coverage": round(self.mfdb_coverage, 4),
             "mfdb_width": round(self.mfdb_width, 4),
+            "jackknife_coverage": round(self.jackknife_coverage, 4),
+            "jackknife_width": round(self.jackknife_width, 4),
             "classical_rejection_rate": round(self.classical_rejection_rate, 4),
             "truth_above_threshold": round(self.truth_above_threshold, 4),
             "fisherz_coverage": round(self.fisherz_coverage, 4),
@@ -142,6 +151,8 @@ def _run_cell(
         name: {
             "mfdb_coverage": 0.0,
             "mfdb_width": 0.0,
+            "jackknife_coverage": 0.0,
+            "jackknife_width": 0.0,
             "classical_rejection_rate": 0.0,
             "fisherz_coverage": 0.0,
         }
@@ -168,7 +179,16 @@ def _run_cell(
             n_iterations=n_bootstrap,
             alpha=ALPHA,
             time_half_bandwidth=nw,
+            n_tapers=n_tapers,
             rng=bootstrap_seed,
+        )
+        jk = jackknife_coherence(
+            x,
+            y,
+            fs=FS,
+            alpha=ALPHA,
+            time_half_bandwidth=nw,
+            n_tapers=n_tapers,
         )
 
         if truth is None or masks is None:
@@ -186,16 +206,23 @@ def _run_cell(
         fisherz_lower, fisherz_upper = fisher_z_coherence_interval(
             np.asarray(result.point_estimate), n_tapers=n_tapers, alpha=ALPHA
         )
+        mfdb_lower = np.asarray(result.ci_lower)
+        mfdb_upper = np.asarray(result.ci_upper)
+        jk_lower = np.asarray(jk.ci_lower)
+        jk_upper = np.asarray(jk.ci_upper)
+        point = np.asarray(result.point_estimate)
 
         for name, mask in masks.items():
-            covered = (np.asarray(result.ci_lower)[mask] <= truth[mask]) & (
-                truth[mask] <= np.asarray(result.ci_upper)[mask]
-            )
-            width = np.asarray(result.ci_upper)[mask] - np.asarray(result.ci_lower)[mask]
-            rejected = np.asarray(result.point_estimate)[mask] > classical_threshold
+            mfdb_covered = (mfdb_lower[mask] <= truth[mask]) & (truth[mask] <= mfdb_upper[mask])
+            jk_covered = (jk_lower[mask] <= truth[mask]) & (truth[mask] <= jk_upper[mask])
+            mfdb_width = mfdb_upper[mask] - mfdb_lower[mask]
+            jk_width = jk_upper[mask] - jk_lower[mask]
+            rejected = point[mask] > classical_threshold
             fz_covered = (fisherz_lower[mask] <= truth[mask]) & (truth[mask] <= fisherz_upper[mask])
-            accumulated[name]["mfdb_coverage"] += float(covered.mean())
-            accumulated[name]["mfdb_width"] += float(np.median(width))
+            accumulated[name]["mfdb_coverage"] += float(mfdb_covered.mean())
+            accumulated[name]["mfdb_width"] += float(np.median(mfdb_width))
+            accumulated[name]["jackknife_coverage"] += float(jk_covered.mean())
+            accumulated[name]["jackknife_width"] += float(np.median(jk_width))
             accumulated[name]["classical_rejection_rate"] += float(rejected.mean())
             accumulated[name]["fisherz_coverage"] += float(fz_covered.mean())
 
@@ -210,6 +237,8 @@ def _run_cell(
                 band=name,
                 mfdb_coverage=bucket["mfdb_coverage"] / n_realizations,
                 mfdb_width=bucket["mfdb_width"] / n_realizations,
+                jackknife_coverage=bucket["jackknife_coverage"] / n_realizations,
+                jackknife_width=bucket["jackknife_width"] / n_realizations,
                 classical_rejection_rate=bucket["classical_rejection_rate"] / n_realizations,
                 truth_above_threshold=truth_above_threshold[name],
                 fisherz_coverage=bucket["fisherz_coverage"] / n_realizations,
@@ -296,7 +325,7 @@ def _print_headline(rows: Sequence[CellResult], n_realizations: int) -> None:
     """Emit a small descriptive table of representative cells.
 
     Picks the largest available `n_time` and `nw` and reports MFDB
-    coverage, MFDB median width, and classical rejection rate at every
+    coverage, jackknife coverage, and classical rejection rate at every
     rho value. No comparative-superiority claims; numbers only.
     """
     if not rows:
@@ -311,13 +340,13 @@ def _print_headline(rows: Sequence[CellResult], n_realizations: int) -> None:
         f"NW = {largest_nw} (M = {headline[0].n_tapers})."
     )
     print(
-        f"{'band':<7} {'rho':>6} {'MFDB cov':>10} {'MFDB width':>12} "
+        f"{'band':<7} {'rho':>6} {'MFDB cov':>10} {'JK cov':>10} "
         f"{'Classical rej':>14} {'Truth>thr':>12}"
     )
     for r in headline:
         print(
             f"{r.band:<7} {r.rho:>6.2f} {r.mfdb_coverage:>10.3f} "
-            f"{r.mfdb_width:>12.3f} {r.classical_rejection_rate:>14.3f} "
+            f"{r.jackknife_coverage:>10.3f} {r.classical_rejection_rate:>14.3f} "
             f"{r.truth_above_threshold:>12.3f}"
         )
 
@@ -329,6 +358,8 @@ def _markdown_row(r: CellResult) -> str:
         f"{r.rho:.2f}",
         f"{r.mfdb_coverage:.3f}",
         f"{r.mfdb_width:.3f}",
+        f"{r.jackknife_coverage:.3f}",
+        f"{r.jackknife_width:.3f}",
         f"{r.classical_rejection_rate:.3f}",
         f"{r.truth_above_threshold:.3f}",
         f"{r.fisherz_coverage:.3f}",
@@ -344,6 +375,8 @@ def _write_markdown(rows: Sequence[CellResult], path: Path) -> None:
         "rho",
         "MFDB cov",
         "MFDB width",
+        "JK cov",
+        "JK width",
         "Classical rej",
         "Truth>thr",
         "Fisher-z cov",

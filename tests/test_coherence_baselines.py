@@ -186,15 +186,19 @@ class TestBenchmarkRunner:
         assert md_path.exists()
         assert md_path.read_text().strip() != ""
 
-        # Coverage values are probabilities.
+        # Coverage values are probabilities; widths are nonnegative.
         for row in rows:
             assert 0.0 <= row.mfdb_coverage <= 1.0
+            assert 0.0 <= row.jackknife_coverage <= 1.0
             assert 0.0 <= row.fisherz_coverage <= 1.0
             assert 0.0 <= row.classical_rejection_rate <= 1.0
             assert 0.0 <= row.truth_above_threshold <= 1.0
+            assert row.mfdb_width >= 0.0
+            assert row.jackknife_width >= 0.0
 
-        # With rho_3=0 the analytic coherence in the 'null' mask stays below
-        # the Carter threshold, so truth_above_threshold is exactly 0 there.
+        # With rho_3=0 the analytic coherence in the 'null' mask (bracketing
+        # the band-2 peak whose rho_2 = 0) is exactly 0, so it cannot exceed
+        # the Carter threshold.
         null_zero = [r for r in rows if r.band == "null" and r.rho == 0.0]
         assert null_zero, "expected at least one rho=0 null-band row"
         for row in null_zero:
