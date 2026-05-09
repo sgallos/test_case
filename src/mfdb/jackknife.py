@@ -186,6 +186,12 @@ def jackknife_coherence(
             "signal_x and signal_y must have identical shape, got "
             f"{signal_x.shape} and {signal_y.shape}."
         )
+    resolved_n_tapers = n_tapers if n_tapers is not None else int(2 * time_half_bandwidth) - 1
+    if resolved_n_tapers < 3:
+        raise ValueError(
+            f"Coherence jackknife requires at least 3 tapers, got {resolved_n_tapers}; "
+            "leave-one-out coherence with two tapers is degenerate."
+        )
 
     signals = np.stack([signal_x, signal_y], axis=0)
     frequencies, eigencoeffs = multitaper_eigencoefficients(
@@ -198,11 +204,6 @@ def jackknife_coherence(
     # multiplies into the per-taper (2, 2) outer product cleanly.
     j = np.transpose(eigencoeffs, (1, 2, 0))
     n_tapers_used = j.shape[0]
-    if n_tapers_used < 3:
-        raise ValueError(
-            f"Coherence jackknife requires at least 3 tapers, got {n_tapers_used}; "
-            "leave-one-out coherence with two tapers is degenerate."
-        )
 
     per_taper_csm = j[..., :, np.newaxis] * np.conj(j[..., np.newaxis, :])  # (M, F, 2, 2)
     total_csm = np.sum(per_taper_csm, axis=0)  # (F, 2, 2)
@@ -224,9 +225,10 @@ def jackknife_coherence(
     z_upper = z_point + t_quantile * z_se
     ci_lower = np.clip(np.tanh(z_lower) ** 2, 0.0, 1.0)
     ci_upper = np.clip(np.tanh(z_upper) ** 2, 0.0, 1.0)
-    # The Fisher floor inflates z_point at exact 0 / 1 coherence, while the
-    # returned point estimate is unfloored. Pin lower <= point <= upper so the
-    # invariant holds exactly even when SE is degenerate.
+    # The Fisher floor pulls z_point toward zero at |C|^2 ~ 0 and away from
+    # +infinity at |C|^2 ~ 1, while the returned point estimate is unfloored.
+    # Both edges can land on the wrong side of the unfloored point after
+    # squaring tanh, so clamp on each side to pin lower <= point <= upper.
     ci_lower = np.minimum(ci_lower, point_estimate)
     ci_upper = np.maximum(ci_upper, point_estimate)
 

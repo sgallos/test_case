@@ -82,6 +82,11 @@ CSV_COLUMNS: tuple[str, ...] = (
 )
 
 
+def _default_n_tapers(nw: float) -> int:
+    """Default DPSS taper count derived from time-half-bandwidth."""
+    return int(2 * nw) - 1
+
+
 @dataclass(frozen=True, slots=True)
 class CellResult:
     """Aggregate metrics for one ``(n_time, nw, rho, band)`` quadruple."""
@@ -97,7 +102,10 @@ class CellResult:
     classical_rejection_rate: float
     truth_above_threshold: float
     fisherz_coverage: float
-    n_tapers: int
+
+    @property
+    def n_tapers(self) -> int:
+        return _default_n_tapers(self.nw)
 
     def as_row(self) -> dict[str, str | int | float]:
         return {
@@ -139,7 +147,7 @@ def _run_cell(
     base_seed: int,
 ) -> list[CellResult]:
     """Sample `n_realizations` of one `(n_time, nw, rho)` cell and aggregate."""
-    n_tapers = int(2 * nw) - 1
+    n_tapers = _default_n_tapers(nw)
     classical_threshold = coherence_null_threshold(ALPHA, n_tapers)
     band_correlations = (0.3, 0.0, rho)
 
@@ -160,8 +168,6 @@ def _run_cell(
     }
 
     for i in range(n_realizations):
-        # Independent streams for data generation and bootstrap resampling so
-        # the two random processes are visibly decoupled.
         data_seed = base_seed + i
         bootstrap_seed = base_seed + n_realizations + i
         x, y = generate_three_rhythm_bivariate(
@@ -242,7 +248,6 @@ def _run_cell(
                 classical_rejection_rate=bucket["classical_rejection_rate"] / n_realizations,
                 truth_above_threshold=truth_above_threshold[name],
                 fisherz_coverage=bucket["fisherz_coverage"] / n_realizations,
-                n_tapers=n_tapers,
             )
         )
     return rows
