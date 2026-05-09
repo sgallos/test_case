@@ -196,9 +196,12 @@ class TestBenchmarkRunner:
             assert row.mfdb_width >= 0.0
             assert row.jackknife_width >= 0.0
 
-        # With rho_3=0 the analytic coherence in the 'null' mask (bracketing
-        # the band-2 peak whose rho_2 = 0) is exactly 0, so it cannot exceed
-        # the Carter threshold.
+        # With rho_3 = 0 and rho_2 = 0, the only nonzero cross-spectrum
+        # contribution in the 'null' mask comes from band 1's tail (rho_1
+        # = 0.3), which is well below the Carter threshold at the band-2
+        # peak frequency. So the analytic coherence is small but not
+        # literally zero; what the assertion below pins is that it stays
+        # under the threshold across the mask.
         null_zero = [r for r in rows if r.band == "null" and r.rho == 0.0]
         assert null_zero, "expected at least one rho=0 null-band row"
         for row in null_zero:
