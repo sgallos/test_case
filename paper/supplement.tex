@@ -30,16 +30,16 @@ $v_t \sim \mathcal{N}(0,1)$, was processed with $M=4$ DPSS tapers
 CIs from MFDB ($B=2000$, percentile method) and the multitaper
 jackknife of Thomson \& Chave \cite{thomson1991jackknife} are overlaid
 in Fig.~\ref{fig:s1}. Consistent with the original report, MFDB CIs
-are visibly narrower than the jackknife; the mean jackknife-to-MFDB
-CI-width ratio across the spectrum is $11.4$.
+are visibly narrower than the jackknife near the dominant spectral peak.
 
 \begin{figure}[t]
   \centering
   \includegraphics[width=\columnwidth]{figures/figureS1.pdf}
   \caption{Univariate multitaper spectrum of the AR(6) process of
-    \cite{kim2018mfdb}. Solid lines: theoretical spectrum and multitaper
-    estimate. Dashed: 95\% MFDB CI ($B=2000$). Dotted: 95\% multitaper
-    jackknife CI on log-power.}
+    \cite{kim2018mfdb}. Black: multitaper estimate; green dashed: analytic
+    spectrum; blue shading: 95\% MFDB CI ($B=2000$); orange shading:
+    95\% multitaper jackknife CI on log-power. Inset: zoom around the
+    dominant spectral peak.}
   \label{fig:s1}
 \end{figure}
 
@@ -54,11 +54,11 @@ frequencies $\{0.05, 0.15, 0.175\}$ cycles/sample) and computed the 95\%
 MFDB CI ($B=300$). Mean coverage at each frequency was averaged across
 the interior bins of the rFFT (excluding DC and Nyquist, where the
 Fourier coefficients are real-only and the bivariate whitening is
-ill-conditioned). Empirical coverage is essentially flat in
-$N$ but increases monotonically with $NW$, suggesting that the CIs are
+ill-conditioned). Empirical coverage changes little with $N$ within each
+row and increases monotonically with $NW$, suggesting that the CIs are
 mildly anti-conservative at low time-half-bandwidth and that increasing
-$NW$ (i.e., using more tapers and a wider spectral window) is the
-principal lever for recovering nominal coverage.
+$NW$ (i.e., using more tapers and a wider spectral window) improves
+coverage, although the tested grid remains below the nominal 0.95 level.
 
 \begin{figure}[t]
   \centering

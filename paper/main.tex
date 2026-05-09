@@ -42,17 +42,16 @@
 \begin{abstract}
 We extend the multitaper frequency-domain bootstrap (MFDB) of
 Kim, Ba, and Brown to the bivariate setting in order to construct
-simultaneous confidence intervals (CIs) for spectral coherence between
-two stationary time series. Replacing the scalar power spectrum with the
+pointwise confidence intervals (CIs) for spectral coherence between two
+stationary time series. Replacing the scalar power spectrum with the
 $2\times2$ cross-spectral matrix and whitening the tapered Fourier
 transforms by its Hermitian inverse square root preserves the cross-
 channel dependence during resampling. On a three-rhythm bivariate
 process whose analytic coherence is known, MFDB CIs track the truth
 across the spectrum with mean empirical coverage of $0.85$ at
-time-half-bandwidth $NW=6$, increasing toward the nominal $0.95$ as
-$NW$ grows. We illustrate the procedure on real neural recordings.
-An open-source Python implementation with both NumPy and JAX backends
-accompanies this letter.
+time-half-bandwidth $NW=6$ and improve as $NW$ grows. We illustrate the
+procedure on real neural recordings. An open-source Python implementation
+with both NumPy and JAX backends accompanies this letter.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -152,8 +151,8 @@ obtain the bootstrap tapered Fourier transforms
 \end{equation}
 from which the bootstrap cross-spectral matrix and coherence are
 recomputed. Repeating $B$ times yields an empirical distribution of
-$\hat{C}_{XY}^{*(b)}$ from which point-wise or family-wise CIs are
-derived. The construction generalises formally to
+$\hat{C}_{XY}^{*(b)}$ from which pointwise CIs are derived. The
+construction generalises formally to
 $n_{\mathrm{signals}} > 2$ by replacing the $2\times2$ cross-spectral
 matrix with the corresponding $n \times n$ matrix; numerical evaluation
 beyond $n=2$ is left for future work.
@@ -209,10 +208,10 @@ the spectrum (Fig.~\ref{fig:three-rhythm}). Averaged over 200
 independent realizations and across the interior rFFT bins, empirical
 CI coverage at this setting is $0.85$, slightly below the nominal
 $0.95$ level. A broader $(N, NW)$ sweep (Supplement~S2) shows that
-coverage is essentially flat in $N$ but increases monotonically with
-$NW$, from $\approx 0.74$ at $NW=3$ to $\approx 0.86$ at $NW=8$, so
-the gap to nominal narrows when more tapers and a wider spectral
-window are used.
+coverage varies less with $N$ than with $NW$ and increases monotonically
+with $NW$ at each tested sample length, from $\approx 0.74$--$0.75$ at
+$NW=3$ to $\approx 0.80$--$0.86$ at $NW=8$. Thus, the gap to nominal
+narrows when more tapers and a wider spectral window are used.
 
 \begin{figure}[t]
   \centering
@@ -239,12 +238,11 @@ The bivariate MFDB extends the resampling framework of \cite{kim2018mfdb}
 to spectral coherence with no asymptotic or distributional assumptions
 on the cross-channel structure. In simulation, mean empirical coverage
 of the 95\% CI is $0.85$ at $NW=6$ and increases monotonically with
-$NW$ (Supplement~S2), so users seeking nominal calibration on
-narrowband processes should choose $NW \ge 8$. The
-matrix-square-root construction generalises formally to $n \times n$
-cross-spectral matrices; numerical evaluation in higher dimensions and
-extension to non-stationary signals via local cross-spectral matrices
-are natural next steps. Open-source NumPy and JAX implementations
+$NW$ (Supplement~S2), although the tested grid remains below the nominal
+$0.95$ level. The matrix-square-root construction generalises formally to
+$n \times n$ cross-spectral matrices; numerical evaluation in higher
+dimensions and extension to non-stationary signals via local cross-spectral
+matrices are natural next steps. Open-source NumPy and JAX implementations
 accompany the letter.
 
 % --- References ------------------------------------------------------------
