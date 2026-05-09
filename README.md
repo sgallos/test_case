@@ -98,7 +98,7 @@ context/         Source paper PDF and derivation notes
 
 ```bash
 uv sync --all-extras
-uv run python scripts/generate_all_figures.py    # ~5 min for the coverage sweep
+uv run python scripts/generate_all_figures.py    # ~15 min; coverage scripts dominate
 cd paper && make pdf supplement                  # requires latexmk
 ```
 
