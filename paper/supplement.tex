@@ -1,0 +1,73 @@
+\documentclass[10pt,journal,twocolumn]{IEEEtran}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{cite}
+\usepackage[hidelinks]{hyperref}
+
+\title{Supplement: Bivariate Multitaper Frequency-Domain Bootstrap for
+       Spectral Coherence}
+\author{Eric~L.~Denovellis and Emily~P.~Stephen}
+
+\begin{document}
+\maketitle
+
+% --- Replication of source-paper Fig. 1 ------------------------------------
+\section*{S1. Replication of Kim, Ba \& Brown (2018) Fig.~1}
+We reproduce the AR(6) simulation of \cite{kim2018mfdb} (their Eq.~12) to
+verify our implementation reproduces the original univariate result.
+A single realization of length $N=1024$ from
+\begin{align}
+  x_t = {} & 3.9515\,x_{t-1} - 7.8885\,x_{t-2} + 9.7340\,x_{t-3} \nonumber\\
+           & -7.7435\,x_{t-4} + 3.8078\,x_{t-5} - 0.9472\,x_{t-6}
+              + v_t,
+\end{align}
+$v_t \sim \mathcal{N}(0,1)$, was processed with $M=4$ DPSS tapers
+($NW=4$). Fig.~\ref{fig:s1} shows the multitaper estimate, the analytic
+ground truth, and 95\% CIs from MFDB ($B=2000$) and the multitaper
+jackknife of Thomson \& Chave \cite{thomson1991jackknife}. Consistent with
+the original report, MFDB CIs are visibly narrower than the jackknife.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/figureS1.pdf}
+  \caption{Univariate multitaper spectrum of the AR(6) process of
+    \cite{kim2018mfdb}. Solid lines: theoretical spectrum and multitaper
+    estimate. Dashed: 95\% MFDB CI ($B=2000$). Dotted: 95\% multitaper
+    jackknife CI on log-power.}
+  \label{fig:s1}
+\end{figure}
+
+% --- Coverage sweep --------------------------------------------------------
+\section*{S2. Empirical coverage of MFDB CIs}
+We swept the sample length $N \in \{512, 1024, 2048, 4096\}$ and the
+time-half-bandwidth product $NW \in \{3, 4, 5, 8\}$. For each cell, we
+generated 100 independent realizations of the common-oscillator process of
+the main text (\S III; $f_0 = 30$\,Hz, $f_s = 200$\,Hz, $r = 0.85$,
+$\sigma_{\eta} = 1$, $\sigma_{\varepsilon} = 0.5$) and computed the 95\% MFDB
+CI ($B=300$). Mean coverage at each frequency was averaged across the
+positive-frequency band. Empirical coverage is essentially flat in $N$ but
+increases monotonically with $NW$, from $\approx 0.86$ at $NW = 3$ to
+$\approx 0.92$ at $NW = 8$, suggesting that the CIs are mildly
+anti-conservative at low time-half-bandwidth and that increasing $NW$
+(i.e., using more tapers and a wider spectral window) is the principal
+lever for recovering nominal coverage.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/figureS2.pdf}
+  \caption{Empirical 95\% MFDB CI coverage of the analytic coherence of
+    the bivariate VAR(1) process across $(N, NW)$. Each cell averages 100
+    realizations of length $N$ at the indicated time-half-bandwidth $NW$;
+    annotated values are mean coverage over frequencies. The dashed line on
+    the colour bar marks the nominal 0.95 level.}
+  \label{fig:s2}
+\end{figure}
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}
