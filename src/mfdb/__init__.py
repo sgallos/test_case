@@ -36,7 +36,7 @@ from .core import (
     standardize_residuals,
     whiten_eigencoefficients,
 )
-from .jackknife import jackknife_spectrum
+from .jackknife import jackknife_coherence, jackknife_spectrum
 
 try:
     __version__: str = version("mfdb")
@@ -50,6 +50,7 @@ __all__ = [
     "coherence_null_threshold",
     "cross_spectral_matrix",
     "fisher_z_coherence_interval",
+    "jackknife_coherence",
     "jackknife_spectrum",
     "matrix_fractional_power",
     "mfdb_coherence",
