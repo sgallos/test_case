@@ -325,7 +325,9 @@ class TestThreeRhythm:
         x, y = generate_three_rhythm_bivariate(
             n_time=32768, fs=1.0, band_correlations=(0.3, 0.0, 0.95), rng=0
         )
-        freqs, eigencoeffs = multitaper_eigencoefficients(np.stack([x, y]), fs=1.0, time_half_bandwidth=8.0)
+        freqs, eigencoeffs = multitaper_eigencoefficients(
+            np.stack([x, y]), fs=1.0, time_half_bandwidth=8.0
+        )
         csm = cross_spectral_matrix(eigencoeffs)
         emp_xx = np.real(csm[:, 0, 0])
         truth_three = three_rhythm_marginal_spectrum(KIM_BA_BROWN_AR6_COEFFICIENTS, freqs, fs=1.0)
@@ -343,7 +345,9 @@ class TestThreeRhythm:
         x, y = generate_three_rhythm_bivariate(
             n_time=32768, fs=1.0, band_correlations=tuple(rhos), rng=0
         )
-        freqs, eigencoeffs = multitaper_eigencoefficients(np.stack([x, y]), fs=1.0, time_half_bandwidth=8.0)
+        freqs, eigencoeffs = multitaper_eigencoefficients(
+            np.stack([x, y]), fs=1.0, time_half_bandwidth=8.0
+        )
         csm = cross_spectral_matrix(eigencoeffs)
         s_xx = np.real(csm[:, 0, 0])
         s_yy = np.real(csm[:, 1, 1])

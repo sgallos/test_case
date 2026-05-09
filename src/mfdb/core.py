@@ -465,7 +465,9 @@ def mfdb_spectrum(
     residuals = whiten_eigencoefficients(eigencoeffs, csm_inv_sqrt)
     std_residuals = standardize_residuals(residuals)
 
-    bootstrap_eigencoeffs = bootstrap_eigencoefficients(generator, std_residuals, csm_sqrt, n_iterations)
+    bootstrap_eigencoeffs = bootstrap_eigencoefficients(
+        generator, std_residuals, csm_sqrt, n_iterations
+    )
     csm_boot = _bootstrap_csm(bootstrap_eigencoeffs)
     samples = np.real(csm_boot[..., 0, 0])  # (n_iterations, n_frequencies)
 
@@ -547,7 +549,9 @@ def mfdb_coherence(
     residuals = whiten_eigencoefficients(eigencoeffs, csm_inv_sqrt)
     std_residuals = standardize_residuals(residuals)
 
-    bootstrap_eigencoeffs = bootstrap_eigencoefficients(generator, std_residuals, csm_sqrt, n_iterations)
+    bootstrap_eigencoeffs = bootstrap_eigencoefficients(
+        generator, std_residuals, csm_sqrt, n_iterations
+    )
     csm_boot = _bootstrap_csm(bootstrap_eigencoeffs)
     samples = _coherence_from_csm(csm_boot)
 

@@ -155,27 +155,12 @@ def main() -> None:
         label="Analytic coherence",
         zorder=4,
     )
-    # Stagger labels vertically when adjacent peaks (mid/high) are close together
-    # so the rho annotations do not overlap.
-    label_y = (0.96, 0.86, 0.96)
-    for f0, rho, y_pos in zip(peak_freqs, BAND_CORRELATIONS, label_y, strict=True):
-        ax.axvline(f0, color=OKABE_ITO["bluish_green"], linestyle=":", linewidth=0.5)
-        ax.text(
-            f0,
-            y_pos,
-            f"$\\rho={rho:.2f}$",
-            ha="center",
-            va="top",
-            fontsize=6,
-            color=OKABE_ITO["bluish_green"],
-        )
-        ax_cov.axvline(f0, color=OKABE_ITO["bluish_green"], linestyle=":", linewidth=0.5)
     ax.legend(
         frameon=True,
         facecolor="white",
         edgecolor="none",
         framealpha=0.88,
-        loc="lower left",
+        loc="upper left",
         fontsize=6,
     )
     ax.set_xlim(*XLIM_HZ)
