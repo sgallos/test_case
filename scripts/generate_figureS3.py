@@ -171,14 +171,15 @@ def main() -> None:
     ax_coh.set_xticks(np.linspace(XLIM_HZ[0], XLIM_HZ[1], 4))
     ax_coh.set_xlabel("Frequency (cycles/sample)")
     ax_coh.set_ylabel("Coherence")
-    # Move legend to the upper-right shoulder of the high-coherence peak so it
-    # clears the noisy low-frequency region where rho=0.30 lives.
+    # Place legend at vertical middle, left -- in the empty region where the
+    # analytic coherence is near zero (f < 0.12) and the empirical trace is
+    # already attenuated by alpha=0.30.
     ax_coh.legend(
         frameon=True,
         facecolor="white",
         edgecolor="none",
         framealpha=0.92,
-        loc="upper right",
+        loc="center left",
         fontsize=6,
     )
     label_y = (0.96, 0.86, 0.96)
