@@ -21,6 +21,10 @@ Examples
 
 from importlib.metadata import PackageNotFoundError, version
 
+from .coherence_baselines import (
+    coherence_null_threshold,
+    fisher_z_coherence_interval,
+)
 from .core import (
     MFDBResult,
     bootstrap_eigencoefficients,
@@ -43,7 +47,9 @@ __all__ = [
     "MFDBResult",
     "__version__",
     "bootstrap_eigencoefficients",
+    "coherence_null_threshold",
     "cross_spectral_matrix",
+    "fisher_z_coherence_interval",
     "jackknife_spectrum",
     "matrix_fractional_power",
     "mfdb_coherence",
