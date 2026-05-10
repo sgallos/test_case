@@ -35,6 +35,7 @@ __all__ = [
     "factor_ar_polynomial",
     "generate_ar_process",
     "generate_common_oscillator_signals",
+    "generate_phase_lag_signals",
     "generate_three_rhythm_bivariate",
     "generate_var1_process",
     "three_rhythm_coherence",
@@ -350,6 +351,86 @@ def common_oscillator_coherence(
         innovation_variance=common_innovation_std**2,
     )
     return (spectrum_u / (spectrum_u + private_noise_std**2)) ** 2
+
+
+def generate_phase_lag_signals(
+    n_time: int,
+    *,
+    fs: float,
+    frequency: float,
+    lag_samples: int,
+    ar_pole_radius: float = 0.95,
+    common_innovation_std: float = 1.0,
+    private_noise_std: float = 0.5,
+    burnin: int = 200,
+    rng: np.random.Generator | int | None = None,
+) -> NDArray[np.floating]:
+    r"""Generate a known-phase-lag bivariate pair from a common oscillator.
+
+    Identical to :func:`generate_common_oscillator_signals` except channel
+    ``y`` receives the common driver delayed by ``lag_samples`` integer
+    samples relative to channel ``x``. With :func:`numpy.fft.rfft`'s
+    :math:`\exp(-i 2\pi f n / N)` convention and the cross-spectrum
+    :math:`S_{xy}(f) = (1/M) \sum_m J^x_m(f) J^y_m(f)^{*}`, the analytic
+    phase is
+
+    .. math::
+
+        \arg S_{xy}(f) = +\frac{2\pi f \cdot \text{lag\_samples}}{f_s},
+
+    matching the sign convention used by :func:`mfdb.core.mfdb_coherency`.
+
+    Parameters
+    ----------
+    n_time : int
+        Number of samples per channel to return.
+    fs : float
+        Sampling rate in Hz.
+    frequency : float
+        Centre frequency :math:`f_0` of the shared oscillation in Hz.
+    lag_samples : int
+        Non-negative integer-sample delay applied to channel ``y``.
+    ar_pole_radius : float, optional
+        Modulus of the AR(2) common-driver poles. Default ``0.95``.
+    common_innovation_std : float, optional
+        Standard deviation of the AR(2) driving noise. Default ``1.0``.
+    private_noise_std : float, optional
+        Per-channel broadband noise standard deviation. Default ``0.5``,
+        chosen lower than the :func:`generate_common_oscillator_signals`
+        default so peak coherence is high enough for the phase to be
+        sharply resolved.
+    burnin : int, optional
+        Common-driver burn-in samples. Default ``200``.
+    rng : numpy.random.Generator, int, or None, optional
+        Random source.
+
+    Returns
+    -------
+    NDArray[np.floating]
+        Sampled signals. Shape ``(2, n_time)``.
+
+    Raises
+    ------
+    ValueError
+        If ``lag_samples`` is negative or non-integer, or if any underlying
+        :func:`generate_common_oscillator_signals` precondition fails.
+    """
+    if not isinstance(lag_samples, (int, np.integer)) or lag_samples < 0:
+        raise ValueError(f"lag_samples must be a non-negative int, got {lag_samples}.")
+
+    pre_lag = generate_common_oscillator_signals(
+        n_time + int(lag_samples),
+        fs=fs,
+        frequency=frequency,
+        ar_pole_radius=ar_pole_radius,
+        common_innovation_std=common_innovation_std,
+        private_noise_std=private_noise_std,
+        burnin=burnin,
+        rng=rng,
+    )
+    x = pre_lag[0, int(lag_samples) :]
+    y = pre_lag[1, :n_time]
+    return np.stack([x, y], axis=0)
 
 
 # ---------------------------------------------------------------------------

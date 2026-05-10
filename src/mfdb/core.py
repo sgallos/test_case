@@ -42,13 +42,16 @@ JAX backend) without forcing a runtime dependency on JAX.
 """
 
 __all__ = [
+    "CoherencyResult",
     "MFDBResult",
     "bootstrap_eigencoefficients",
     "cross_spectral_matrix",
     "matrix_fractional_power",
     "mfdb_coherence",
+    "mfdb_coherency",
     "mfdb_spectrum",
     "multitaper_eigencoefficients",
+    "phase_confidence_band",
     "standardize_residuals",
     "whiten_eigencoefficients",
 ]
@@ -96,6 +99,37 @@ class MFDBResult(Generic[ArrayT]):
     ci_upper: ArrayT
     alpha: float
     bootstrap_samples: ArrayT | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CoherencyResult(Generic[ArrayT]):
+    r"""Complex coherency point estimate and bootstrap distribution.
+
+    Distinct from :class:`MFDBResult` because the central quantity is
+    complex; magnitude-squared coherence and phase are derived.
+
+    Parameters
+    ----------
+    frequencies : ArrayT
+        Frequencies at which coherency is evaluated. Shape
+        ``(n_frequencies,)``.
+    coherency : ArrayT
+        Complex coherency point estimate
+        :math:`C_{xy}(f) = S_{xy}(f) / \sqrt{S_{xx}(f) S_{yy}(f)}`. Shape
+        ``(n_frequencies,)``, ``complex128`` (NumPy) or ``complex64`` /
+        ``complex128`` (JAX, depending on ``x64`` config).
+    bootstrap_samples : ArrayT or None
+        Complex bootstrap replicates. Shape
+        ``(n_iterations, n_frequencies)``. ``None`` if not retained.
+    alpha : float
+        Significance level used downstream by phase-band helpers; carried
+        for symmetry with :class:`MFDBResult`.
+    """
+
+    frequencies: ArrayT
+    coherency: ArrayT
+    bootstrap_samples: ArrayT | None
+    alpha: float
 
 
 # ---------------------------------------------------------------------------
@@ -564,6 +598,195 @@ def mfdb_coherence(
     return _summarize(frequencies, point_estimate, samples, alpha, return_samples)
 
 
+def mfdb_coherency(
+    signal_x: NDArray[np.floating],
+    signal_y: NDArray[np.floating],
+    *,
+    fs: float,
+    n_iterations: int = 1000,
+    alpha: float = 0.05,
+    time_half_bandwidth: float = 4.0,
+    n_tapers: int | None = None,
+    rng: np.random.Generator | int | None = None,
+    return_samples: bool = False,
+) -> CoherencyResult:
+    r"""Estimate complex coherency :math:`C_{xy}(f)` with bivariate MFDB samples.
+
+    Returns the complex coherency point estimate and (optionally) the full
+    complex bootstrap distribution. From the bootstrap samples a user can
+    derive magnitude :math:`|C_{xy}|`, magnitude-squared coherence
+    :math:`|C_{xy}|^2` (whose point estimate agrees with
+    :func:`mfdb_coherence` to floating-point precision), and phase
+    :math:`\arg C_{xy}`. See :func:`phase_confidence_band` for a circular
+    phase interval that wraps correctly across :math:`\pm\pi`.
+
+    Parameters
+    ----------
+    signal_x, signal_y : NDArray[np.floating]
+        Aligned real-valued time series of identical length. Shape ``(n_time,)``.
+    fs : float
+        Sampling rate in Hz.
+    n_iterations : int, optional
+        Number of bootstrap replicates. Default 1000.
+    alpha : float, optional
+        Significance level. Default ``0.05``.
+    time_half_bandwidth : float, optional
+        Time-half-bandwidth product. Default ``4.0``.
+    n_tapers : int, optional
+        Number of DPSS tapers; defaults to ``int(2 * time_half_bandwidth) - 1``.
+    rng : numpy.random.Generator, int, or None, optional
+        Random source. ``int`` is interpreted as a seed.
+    return_samples : bool, optional
+        If True, retain the full complex bootstrap distribution in the result.
+
+    Returns
+    -------
+    CoherencyResult
+        Complex coherency point estimate and (optionally) bootstrap
+        replicates of shape ``(n_iterations, n_frequencies)``.
+
+    Raises
+    ------
+    ValueError
+        If the two signals do not have identical shape.
+
+    Notes
+    -----
+    Sign convention: with :func:`numpy.fft.rfft`'s
+    :math:`\exp(-i 2\pi f n / N)` kernel, ``arg(C_xy(f)) > 0`` indicates
+    that channel ``y`` lags channel ``x`` at frequency ``f`` (equivalently,
+    ``x`` leads ``y``). For a delayed-copy pair :math:`y[n] = x[n - L]` at
+    sampling rate :math:`f_s`, the analytic phase is
+    :math:`\arg C_{xy}(f) = +2\pi f L / f_s`.
+    """
+    _validate_n_iterations(n_iterations)
+    _validate_alpha(alpha)
+    if signal_x.shape != signal_y.shape:
+        raise ValueError(
+            "signal_x and signal_y must have identical shape, got "
+            f"{signal_x.shape} and {signal_y.shape}."
+        )
+
+    generator = _as_generator(rng)
+    signals = np.stack([signal_x, signal_y], axis=0)
+    frequencies, eigencoeffs = multitaper_eigencoefficients(
+        signals,
+        fs=fs,
+        time_half_bandwidth=time_half_bandwidth,
+        n_tapers=n_tapers,
+    )
+
+    csm = cross_spectral_matrix(eigencoeffs)
+    csm_inv_sqrt = matrix_fractional_power(csm, power=-0.5)
+    csm_sqrt = matrix_fractional_power(csm, power=0.5)
+
+    coherency = _coherency_from_csm(csm)
+
+    residuals = whiten_eigencoefficients(eigencoeffs, csm_inv_sqrt)
+    std_residuals = standardize_residuals(residuals)
+
+    bootstrap_eigencoeffs = bootstrap_eigencoefficients(
+        generator, std_residuals, csm_sqrt, n_iterations
+    )
+    csm_boot = _bootstrap_csm(bootstrap_eigencoeffs)
+    samples = _coherency_from_csm(csm_boot)  # (n_iterations, n_frequencies), complex
+
+    return _summarize_coherency(frequencies, coherency, samples, alpha, return_samples)
+
+
+def phase_confidence_band(
+    result: CoherencyResult,
+    *,
+    alpha: float | None = None,
+    phase_band_min_magnitude: float = 0.0,
+) -> tuple[NDArray[np.floating], NDArray[np.floating], NDArray[np.floating]]:
+    r"""Pointwise circular confidence band on the bootstrap phase.
+
+    Parameters
+    ----------
+    result : CoherencyResult
+        Output of :func:`mfdb_coherency` with ``return_samples=True``.
+    alpha : float, optional
+        Significance level. Defaults to ``result.alpha``.
+    phase_band_min_magnitude : float, optional
+        If positive, frequencies whose ``|coherency| < phase_band_min_magnitude``
+        get NaN bounds (``phase_hat`` is still returned). Default ``0.0``.
+
+    Returns
+    -------
+    phase_hat, lower, upper : tuple of NDArray[np.floating]
+        Each of shape ``(n_frequencies,)``; all in ``(-\pi, \pi]``.
+
+    Raises
+    ------
+    ValueError
+        If ``result.bootstrap_samples`` is ``None``, ``alpha`` is invalid,
+        ``phase_band_min_magnitude`` is negative, or the result arrays have
+        inconsistent shapes.
+
+    Notes
+    -----
+    For each frequency the band is computed by:
+
+    1. ``phase_hat = np.angle(result.coherency)``.
+    2. Centering each replicate phase around ``phase_hat`` via
+       ``delta = np.angle(np.exp(1j * (phase_samples - phase_hat)))`` to map
+       deviations into ``(-\pi, \pi]`` *relative to* the point estimate.
+    3. Taking the standard ``(\alpha/2, 1 - \alpha/2)`` percentiles of
+       ``delta``.
+    4. Adding the percentile deviations back to ``phase_hat`` and re-wrapping.
+
+    The centering step is required: a naive percentile of
+    :func:`numpy.angle` of the bootstrap samples produces nonsensical
+    intervals when the true phase is near :math:`\pm\pi`.
+    """
+    if result.bootstrap_samples is None:
+        raise ValueError(
+            "phase_confidence_band requires bootstrap_samples; call "
+            "mfdb_coherency with return_samples=True."
+        )
+    if alpha is None:
+        alpha = result.alpha
+    _validate_alpha(alpha)
+    if phase_band_min_magnitude < 0.0:
+        raise ValueError(f"phase_band_min_magnitude must be >= 0, got {phase_band_min_magnitude}.")
+
+    coherency = np.asarray(result.coherency)
+    samples = np.asarray(result.bootstrap_samples)
+    frequencies = np.asarray(result.frequencies)
+    if coherency.ndim != 1:
+        raise ValueError(f"coherency must be 1-D, got shape {coherency.shape}.")
+    if frequencies.shape != coherency.shape:
+        raise ValueError(
+            "frequencies and coherency must have matching shape, got "
+            f"{frequencies.shape} and {coherency.shape}."
+        )
+    if samples.ndim != 2:
+        raise ValueError(f"bootstrap_samples must be 2-D, got shape {samples.shape}.")
+    if samples.shape[1] != coherency.shape[0]:
+        raise ValueError(
+            "bootstrap_samples second dimension must match coherency length, got "
+            f"{samples.shape[1]} and {coherency.shape[0]}."
+        )
+
+    phase_hat = np.angle(coherency)
+    phase_samples = np.angle(samples)
+
+    delta = np.angle(np.exp(1j * (phase_samples - phase_hat[np.newaxis, :])))
+    lower_delta = np.percentile(delta, 100.0 * (alpha / 2.0), axis=0)
+    upper_delta = np.percentile(delta, 100.0 * (1.0 - alpha / 2.0), axis=0)
+
+    lower = np.angle(np.exp(1j * (phase_hat + lower_delta)))
+    upper = np.angle(np.exp(1j * (phase_hat + upper_delta)))
+
+    if phase_band_min_magnitude > 0.0:
+        too_low = np.abs(coherency) < phase_band_min_magnitude
+        lower = np.where(too_low, np.nan, lower)
+        upper = np.where(too_low, np.nan, upper)
+
+    return phase_hat, lower, upper
+
+
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
@@ -598,6 +821,30 @@ def _coherence_from_csm(csm: NDArray[np.complexfloating]) -> NDArray[np.floating
     return np.clip((np.abs(s_xy) ** 2) / denom, 0.0, 1.0)
 
 
+def _coherency_from_csm(
+    csm: NDArray[np.complexfloating],
+) -> NDArray[np.complexfloating]:
+    r"""Compute complex coherency from a stack of 2x2 cross-spectral matrices.
+
+    ``csm`` may have any leading batch dimensions; the last two axes are
+    interpreted as the :math:`2 \times 2` matrix. The auto-spectrum product
+    is floored by ``_EIGENVALUE_FLOOR`` before the square root to guard
+    against division by zero where one auto-spectrum vanishes; no magnitude
+    clipping is applied (the result is complex, with magnitude in
+    :math:`[0, 1]` up to floating roundoff).
+
+    Returns
+    -------
+    NDArray[np.complexfloating]
+        Complex coherency. Shape ``csm.shape[:-2]``.
+    """
+    s_xx = np.real(csm[..., 0, 0])
+    s_yy = np.real(csm[..., 1, 1])
+    s_xy = csm[..., 0, 1]
+    denom = np.sqrt(np.maximum(s_xx * s_yy, _EIGENVALUE_FLOOR))
+    return s_xy / denom
+
+
 def _summarize(
     frequencies: NDArray[np.floating],
     point_estimate: NDArray[np.floating],
@@ -617,4 +864,20 @@ def _summarize(
         ci_upper=ci_upper,
         alpha=alpha,
         bootstrap_samples=bootstrap_samples if return_samples else None,
+    )
+
+
+def _summarize_coherency(
+    frequencies: NDArray[np.floating],
+    coherency: NDArray[np.complexfloating],
+    bootstrap_samples: NDArray[np.complexfloating],
+    alpha: float,
+    return_samples: bool,
+) -> CoherencyResult:
+    """Assemble a :class:`CoherencyResult` from bootstrap output."""
+    return CoherencyResult(
+        frequencies=frequencies,
+        coherency=coherency,
+        bootstrap_samples=bootstrap_samples if return_samples else None,
+        alpha=alpha,
     )
