@@ -143,10 +143,14 @@ The pooled residuals satisfy
 $\frac{1}{M}\sum_{m=1}^{M} \epsb_m(f_j) \epsb_m(f_j)^{H} = \mathbf{I}$
 at every frequency where $\Sb(f_j)$ is full rank.
 
-Following \cite{kim2018mfdb}, residuals are pooled across frequencies
-and tapers, standardized to zero mean and unit variance, and resampled
-with replacement. Each draw retains the full $2$-vector so the
-cross-channel structure is preserved jointly across $X$ and $Y$.
+Residuals are pooled across frequencies and tapers, standardized to
+zero mean and unit variance, and resampled with replacement. Each draw
+retains the full $2$-vector so the cross-channel structure is preserved
+jointly across $X$ and $Y$. This treats residuals as exchangeable
+across frequencies, which holds for infinite stationary processes where
+the DFT is exactly orthogonal, but is only approximate for finite
+samples where adjacent frequency bins retain mild dependence through
+spectral leakage.
 Resampled residuals $\tilde{\epsb}^{*(b)}_m(f_j)$ are recoloured to
 obtain the bootstrap tapered Fourier transforms
 \begin{equation}
