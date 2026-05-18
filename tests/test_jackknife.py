@@ -5,7 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from mfdb.jackknife import jackknife_spectrum
+from mfdb.core import mfdb_coherence
+from mfdb.jackknife import jackknife_coherence, jackknife_spectrum
 
 
 def test_jackknife_shapes(ar6_signal: np.ndarray) -> None:
@@ -59,3 +60,75 @@ def test_jackknife_width_decreases_with_more_tapers(ar6_signal: np.ndarray) -> N
     log_width_narrow = np.log(narrow_n.ci_upper) - np.log(narrow_n.ci_lower)
     log_width_wide = np.log(wide_n.ci_upper) - np.log(wide_n.ci_lower)
     assert np.median(log_width_narrow) < np.median(log_width_wide)
+
+
+class TestJackknifeCoherence:
+    def test_shape_and_unit_interval(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
+        x, y = var1_signals
+        res = jackknife_coherence(x, y, fs=1.0)
+        assert res.frequencies.shape == res.point_estimate.shape
+        assert res.frequencies.shape == res.ci_lower.shape == res.ci_upper.shape
+        assert (res.point_estimate >= 0.0).all()
+        assert (res.point_estimate <= 1.0).all()
+        assert (res.ci_lower >= 0.0).all()
+        assert (res.ci_upper <= 1.0).all()
+
+    def test_interval_contains_point_estimate(
+        self, var1_signals: tuple[np.ndarray, np.ndarray]
+    ) -> None:
+        x, y = var1_signals
+        res = jackknife_coherence(x, y, fs=1.0)
+        assert (res.ci_lower <= res.point_estimate).all()
+        assert (res.point_estimate <= res.ci_upper).all()
+
+    def test_zero_coherence_lower_bound_pinned_to_zero(self) -> None:
+        # When y is identically zero, the multitaper coherence is exactly 0.
+        # The Fisher floor inside arctanh would otherwise inflate the lower
+        # bound above 0; the final min(ci_lower, point_estimate) clamp must
+        # keep ci_lower at 0 so lower <= point holds with no slack.
+        rng = np.random.default_rng(0)
+        x = rng.standard_normal(1024)
+        y = np.zeros_like(x)
+        res = jackknife_coherence(x, y, fs=1.0)
+        assert (res.point_estimate == 0.0).all()
+        assert (res.ci_lower == 0.0).all()
+        assert (res.ci_lower <= res.point_estimate).all()
+
+    def test_matches_mfdb_point_estimate(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
+        x, y = var1_signals
+        jk = jackknife_coherence(x, y, fs=1.0)
+        # The MFDB and jackknife point estimates are both the multitaper
+        # squared coherence with the same eigenvalue floor; they must match
+        # to floating-point tolerance regardless of bootstrap settings.
+        mfdb = mfdb_coherence(x, y, fs=1.0, n_iterations=1, rng=0)
+        np.testing.assert_allclose(jk.point_estimate, mfdb.point_estimate, atol=1e-10)
+        np.testing.assert_array_equal(jk.frequencies, mfdb.frequencies)
+
+    def test_alpha_widens_ci(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
+        x, y = var1_signals
+        narrow = jackknife_coherence(x, y, fs=1.0, alpha=0.5)
+        wide = jackknife_coherence(x, y, fs=1.0, alpha=0.05)
+        # Median CI width is wider at the tighter alpha. (Per-bin comparison
+        # can hit the [0, 1] clip and tie at 0 or 1.)
+        assert np.median(wide.ci_upper - wide.ci_lower) > np.median(
+            narrow.ci_upper - narrow.ci_lower
+        )
+
+    def test_shape_mismatch_raises(self) -> None:
+        with pytest.raises(ValueError, match="identical shape"):
+            jackknife_coherence(np.zeros(100), np.zeros(200), fs=1.0)
+
+    def test_too_few_tapers_raises(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
+        x, y = var1_signals
+        with pytest.raises(ValueError, match="at least 3 tapers"):
+            jackknife_coherence(x, y, fs=1.0, n_tapers=2)
+
+    def test_invalid_alpha_raises(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
+        x, y = var1_signals
+        with pytest.raises(ValueError, match="alpha must be in"):
+            jackknife_coherence(x, y, fs=1.0, alpha=1.5)
+
+    def test_no_bootstrap_samples(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
+        x, y = var1_signals
+        res = jackknife_coherence(x, y, fs=1.0)
+        assert res.bootstrap_samples is None

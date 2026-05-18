@@ -368,6 +368,12 @@ def bootstrap_eigencoefficients(
     _validate_n_iterations(n_iterations)
     n_frequencies, n_tapers, n_signals = standardized_residuals.shape
 
+    # ES 2026/5/18: I believe the Kim Ba Brown 2018 paper doesn't pool tapers, and resamples across the real and imaginary parts of the frequencies
+    # Pooling real and imaginary parts together: assumes circular complex normality of residuals (Kim does it, we don't)
+    # Pooling across frequencies: assumes independence across frequencies (both methods do it)
+    # Pooling across tapers: assumes exchangeability of tapers (we do it, Kim doesn't)
+    # Pooling across signals: assumes exchangeability of signal channels (neither method does it, but we could since we've whitened the FCs and mixed across frequencies anyway)
+    # I think the worst assumption here is the independence across frequencies (dependent due to spectral leakage from direct spectral estimation), but it's the foundation of the MFDB.
     flat = standardized_residuals.reshape(-1, n_signals)  # pooled across (freq, taper)
     sampled_idx = rng.integers(
         low=0,

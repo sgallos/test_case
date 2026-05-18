@@ -99,6 +99,7 @@ context/         Source paper PDF and derivation notes
 ```bash
 uv sync --all-extras
 uv run python scripts/generate_all_figures.py    # ~15 min; coverage scripts dominate
+uv run python scripts/run_coherence_benchmark.py # writes paper/results/coherence_benchmark.{csv,md}
 cd paper && make pdf supplement                  # requires latexmk
 ```
 
