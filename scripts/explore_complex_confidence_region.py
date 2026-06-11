@@ -1,13 +1,15 @@
 r"""Explore complex-plane confidence regions for the cross-spectrum.
 
-Shows the bootstrap distribution and semiparametric confidence ellipse for
-S_xy(f) at the three AR(2) peak frequencies of the three-rhythm bivariate
-process, using the same simulation parameters as Figure 1.
+Shows the bootstrap distribution and three confidence ellipses for S_xy(f)
+at the three AR(2) peak frequencies of the three-rhythm bivariate process:
 
-The true cross-spectrum is always real and positive at these frequencies
-(since the band correlations rho_i are real and the AR filter response
-magnitudes cancel in S_xy).  The null band (rho=0) is the exception -- the
-true value is exactly the origin.
+- MFDB bootstrap (empirical Mahalanobis radius from 500 replicates)
+- Jackknife (LOO cross-spectrum covariance, Hotelling's T^2 critical value)
+- Analytic (asymptotic Gaussian formula, chi^2(2) critical value)
+
+The true cross-spectrum is always real and positive at these peak
+frequencies (rho_i and sigma_i^2 are real), except for the null band where
+it is identically zero.
 
 Output: ``paper/figures/explore_complex_confidence_region.{pdf,png}``
 """
@@ -18,8 +20,15 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+from scipy.stats import chi2
+from scipy.stats import f as f_dist
 
-from mfdb.core import cross_spectrum_confidence_ellipse, mfdb_cross_spectrum
+from mfdb.core import (
+    cross_spectral_matrix,
+    cross_spectrum_confidence_ellipse,
+    mfdb_cross_spectrum,
+    multitaper_eigencoefficients,
+)
 from mfdb.plotting import OKABE_ITO, apply_paper_style
 from mfdb.simulation import (
     KIM_BA_BROWN_AR6_COEFFICIENTS,
@@ -72,14 +81,64 @@ def _draw_arrow(
         "",
         xy=end,
         xytext=(0.0, 0.0),
-        arrowprops=dict(
-            arrowstyle="-|>",
-            color=color,
-            lw=1.2,
-            mutation_scale=7,
-        ),
+        arrowprops=dict(arrowstyle="-|>", color=color, lw=1.2, mutation_scale=7),
         zorder=zorder,
     )
+
+
+def _jackknife_ellipse(
+    jx: np.ndarray,
+    jy: np.ndarray,
+    *,
+    alpha: float,
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """Jackknife confidence ellipse for S_xy at one frequency.
+
+    Pseudovalues of the cross-spectrum are the individual products
+    J_x_m * J_y_m^{*}; their sample covariance / M estimates Cov(S_hat_xy).
+    Critical value from Hotelling's T^2 with M-1 degrees of freedom.
+    """
+    n = jx.shape[0]
+    products = jx * np.conj(jy)  # (n,)
+    s_xy_hat = np.mean(products)
+    center = np.array([np.real(s_xy_hat), np.imag(s_xy_hat)])
+
+    ri = np.stack([np.real(products), np.imag(products)], axis=1)  # (n, 2)
+    cov = np.cov(ri, rowvar=False) / n  # covariance of the mean
+
+    # Hotelling's T^2 critical value: (2(n-1)/(n-2)) * F(2, n-2, 1-alpha)
+    f_crit = float(f_dist.ppf(1.0 - alpha, dfn=2, dfd=n - 2))
+    radius = float(np.sqrt(2.0 * (n - 1) / (n - 2) * f_crit))
+
+    return center, cov, radius
+
+
+def _analytic_ellipse(
+    csm_f: np.ndarray,
+    n_tapers: int,
+    *,
+    alpha: float,
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """Asymptotic Gaussian confidence ellipse for S_xy at one frequency.
+
+    Under circular Gaussian eigencoefficients, Cov(Re S_hat_xy, Im S_hat_xy)
+    has entries (S_xx S_yy +/- Re(S_xy^2)) / (2M) and Im(S_xy^2) / (2M).
+    Critical value from the chi^2(2) asymptotic distribution.
+    """
+    s_xx = float(np.real(csm_f[0, 0]))
+    s_yy = float(np.real(csm_f[1, 1]))
+    s_xy = complex(csm_f[0, 1])
+    center = np.array([np.real(s_xy), np.imag(s_xy)])
+
+    s_xy_sq = s_xy**2
+    denom = 2.0 * n_tapers
+    cov = np.array([
+        [(s_xx * s_yy + np.real(s_xy_sq)) / denom,  np.imag(s_xy_sq) / denom],
+        [np.imag(s_xy_sq) / denom,                  (s_xx * s_yy - np.real(s_xy_sq)) / denom],
+    ])
+
+    radius = float(np.sqrt(chi2.ppf(1.0 - alpha, df=2)))
+    return center, cov, radius
 
 
 def main() -> None:
@@ -88,11 +147,10 @@ def main() -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     bands = factor_ar_polynomial(KIM_BA_BROWN_AR6_COEFFICIENTS)
-    peak_freqs = bands[:, 1] / (2.0 * np.pi)  # cycles/sample
+    peak_freqs = bands[:, 1] / (2.0 * np.pi)
     band_variances = tune_band_variances(KIM_BA_BROWN_AR6_COEFFICIENTS, fs=FS)
     correlations = np.asarray(BAND_CORRELATIONS)
 
-    # Generate signals and run cross-spectrum bootstrap.
     x, y = generate_three_rhythm_bivariate(
         n_time=N_TIME,
         fs=FS,
@@ -101,9 +159,10 @@ def main() -> None:
         band_variances=band_variances,
         rng=SEED,
     )
+
+    # Bootstrap cross-spectrum.
     result = mfdb_cross_spectrum(
-        x,
-        y,
+        x, y,
         fs=FS,
         n_iterations=N_BOOTSTRAP,
         alpha=ALPHA,
@@ -112,47 +171,60 @@ def main() -> None:
         return_samples=True,
     )
 
-    # True cross-spectrum: S_xy(f) = sum_i rho_i sigma_i^2 / |A_i(f)|^2  (real, >= 0)
+    # Eigencoefficients and CSM for jackknife and analytic ellipses.
+    signals = np.stack([x, y], axis=0)
+    frequencies, eigencoeffs = multitaper_eigencoefficients(
+        signals, fs=FS, time_half_bandwidth=TIME_HALF_BANDWIDTH
+    )
+    csm = cross_spectral_matrix(eigencoeffs)  # (n_freq, 2, 2)
+    n_tapers = eigencoeffs.shape[1]
+
+    # True cross-spectrum: S_xy(f) = sum_i rho_i sigma_i^2 / |A_i(f)|^2 (real, >= 0)
     band_predictors = _ar2_spectrum_per_band(bands, result.frequencies, fs=FS)
-    s_xy_true = (band_variances * correlations) @ band_predictors  # (n_frequencies,), real
+    s_xy_true = (band_variances * correlations) @ band_predictors
 
     fig, axes = plt.subplots(1, 3, figsize=(7.0, 2.6))
-
     legend_proxies: list = []
 
     for ax_idx, (ax, label, f0) in enumerate(
         zip(axes, BAND_LABELS, peak_freqs, strict=True)
     ):
         freq_idx = int(np.argmin(np.abs(result.frequencies - f0)))
-        center, cov, radius = cross_spectrum_confidence_ellipse(result, freq_idx, alpha=ALPHA)
-        ex, ey = _ellipse_boundary(center, cov, radius)
 
+        # --- MFDB bootstrap ellipse ---
+        center_b, cov_b, radius_b = cross_spectrum_confidence_ellipse(
+            result, freq_idx, alpha=ALPHA
+        )
+        ex_b, ey_b = _ellipse_boundary(center_b, cov_b, radius_b)
+
+        # --- Jackknife ellipse ---
+        jx = eigencoeffs[0, :, freq_idx]
+        jy = eigencoeffs[1, :, freq_idx]
+        center_j, cov_j, radius_j = _jackknife_ellipse(jx, jy, alpha=ALPHA)
+        ex_j, ey_j = _ellipse_boundary(center_j, cov_j, radius_j)
+
+        # --- Analytic ellipse ---
+        center_a, cov_a, radius_a = _analytic_ellipse(csm[freq_idx], n_tapers, alpha=ALPHA)
+        ex_a, ey_a = _ellipse_boundary(center_a, cov_a, radius_a)
+
+        # --- Bootstrap scatter ---
         samples = result.bootstrap_samples[:, freq_idx]
         ax.scatter(
-            np.real(samples),
-            np.imag(samples),
-            s=SCATTER_SIZE,
-            color=OKABE_ITO["sky_blue"],
-            alpha=SCATTER_ALPHA,
-            linewidths=0,
-        )
-        ax.plot(
-            ex,
-            ey,
-            color=OKABE_ITO["blue"],
-            linewidth=1.0,
+            np.real(samples), np.imag(samples),
+            s=SCATTER_SIZE, color=OKABE_ITO["sky_blue"],
+            alpha=SCATTER_ALPHA, linewidths=0,
         )
 
-        # Vectors from origin.
-        _draw_arrow(ax, (center[0], center[1]), color=OKABE_ITO["blue"], zorder=6)
-        _draw_arrow(
-            ax,
-            (float(s_xy_true[freq_idx]), 0.0),
-            color=OKABE_ITO["vermillion"],
-            zorder=7,
-        )
+        # --- Ellipses ---
+        ax.plot(ex_b, ey_b, color=OKABE_ITO["blue"], linewidth=1.0)
+        ax.plot(ex_j, ey_j, color=OKABE_ITO["orange"], linewidth=1.0, linestyle="--")
+        ax.plot(ex_a, ey_a, color=OKABE_ITO["bluish_green"], linewidth=1.0, linestyle=":")
 
-        # Origin crosshairs.
+        # --- Vectors from origin ---
+        _draw_arrow(ax, (center_b[0], center_b[1]), color=OKABE_ITO["blue"], zorder=6)
+        _draw_arrow(ax, (float(s_xy_true[freq_idx]), 0.0), color=OKABE_ITO["vermillion"], zorder=7)
+
+        # --- Origin crosshairs ---
         ax.axhline(0.0, color=OKABE_ITO["black"], linewidth=0.4, linestyle="--", zorder=1)
         ax.axvline(0.0, color=OKABE_ITO["black"], linewidth=0.4, linestyle="--", zorder=1)
 
@@ -160,38 +232,37 @@ def main() -> None:
         ax.set_ylabel(r"Im $S_{xy}$")
         ax.set_title(label, fontsize=7)
 
-        # Symmetric square limits fitted to the data in this panel.
-        all_re = np.concatenate([np.real(samples), ex, [0.0, center[0], float(s_xy_true[freq_idx])]])
-        all_im = np.concatenate([np.imag(samples), ey, [0.0, center[1], 0.0]])
+        # Symmetric square limits from the widest ellipse and vectors.
+        all_re = np.concatenate([
+            np.real(samples), ex_b, ex_j, ex_a,
+            [0.0, center_b[0], float(s_xy_true[freq_idx])],
+        ])
+        all_im = np.concatenate([
+            np.imag(samples), ey_b, ey_j, ey_a,
+            [0.0, center_b[1], 0.0],
+        ])
         lim = max(np.abs(all_re).max(), np.abs(all_im).max()) * 1.08
         ax.set_xlim(-lim, lim)
         ax.set_ylim(-lim, lim)
         ax.set_aspect("equal")
 
-        f_hz = result.frequencies[freq_idx]
-        print(
-            f"f={f_hz:.4f}: |S_xy_true|={abs(s_xy_true[freq_idx]):.1f} "
-            f"center=({center[0]:.1f}, {center[1]:.1f}) radius={radius:.4f}"
-        )
-
-        # Build legend proxies from first panel only.
         if ax_idx == 0:
             legend_proxies = [
                 ax.scatter([], [], s=10, color=OKABE_ITO["sky_blue"], label="Bootstrap samples"),
-                ax.plot([], [], color=OKABE_ITO["blue"], linewidth=1.0, label="95% ellipse")[0],
-                ax.plot([], [], color=OKABE_ITO["blue"], linewidth=1.2,
-                        marker=">", markersize=4, label="Point estimate")[0],
-                ax.plot([], [], color=OKABE_ITO["vermillion"], linewidth=1.2,
-                        marker=">", markersize=4, label=r"True $S_{xy}$")[0],
+                ax.plot([], [], color=OKABE_ITO["blue"], lw=1.0, label="MFDB 95% ellipse")[0],
+                ax.plot([], [], color=OKABE_ITO["orange"], lw=1.0, ls="--", label="Jackknife 95% ellipse")[0],
+                ax.plot([], [], color=OKABE_ITO["bluish_green"], lw=1.0, ls=":", label="Analytic 95% ellipse")[0],
+                ax.plot([], [], color=OKABE_ITO["blue"], lw=1.2, marker=">", ms=4, label="Point estimate")[0],
+                ax.plot([], [], color=OKABE_ITO["vermillion"], lw=1.2, marker=">", ms=4, label=r"True $S_{xy}$")[0],
             ]
 
     fig.legend(
         handles=legend_proxies,
         loc="lower center",
-        ncol=4,
+        ncol=3,
         fontsize=6,
         frameon=False,
-        bbox_to_anchor=(0.5, -0.05),
+        bbox_to_anchor=(0.5, -0.12),
     )
 
     fig.tight_layout()
