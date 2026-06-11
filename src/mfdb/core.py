@@ -1134,4 +1134,3 @@ def _summarize(
         alpha=alpha,
         bootstrap_samples=bootstrap_samples if return_samples else None,
     )
-

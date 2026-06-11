@@ -132,10 +132,12 @@ def _analytic_ellipse(
 
     s_xy_sq = s_xy**2
     denom = 2.0 * n_tapers
-    cov = np.array([
-        [(s_xx * s_yy + np.real(s_xy_sq)) / denom,  np.imag(s_xy_sq) / denom],
-        [np.imag(s_xy_sq) / denom,                  (s_xx * s_yy - np.real(s_xy_sq)) / denom],
-    ])
+    cov = np.array(
+        [
+            [(s_xx * s_yy + np.real(s_xy_sq)) / denom, np.imag(s_xy_sq) / denom],
+            [np.imag(s_xy_sq) / denom, (s_xx * s_yy - np.real(s_xy_sq)) / denom],
+        ]
+    )
 
     radius = float(np.sqrt(chi2.ppf(1.0 - alpha, df=2)))
     return center, cov, radius
@@ -162,7 +164,8 @@ def main() -> None:
 
     # Bootstrap cross-spectrum.
     result = mfdb_cross_spectrum(
-        x, y,
+        x,
+        y,
         fs=FS,
         n_iterations=N_BOOTSTRAP,
         alpha=ALPHA,
@@ -186,15 +189,11 @@ def main() -> None:
     fig, axes = plt.subplots(1, 3, figsize=(7.0, 2.6))
     legend_proxies: list = []
 
-    for ax_idx, (ax, label, f0) in enumerate(
-        zip(axes, BAND_LABELS, peak_freqs, strict=True)
-    ):
+    for ax_idx, (ax, label, f0) in enumerate(zip(axes, BAND_LABELS, peak_freqs, strict=True)):
         freq_idx = int(np.argmin(np.abs(result.frequencies - f0)))
 
         # --- MFDB bootstrap ellipse ---
-        center_b, cov_b, radius_b = cross_spectrum_confidence_ellipse(
-            result, freq_idx, alpha=ALPHA
-        )
+        center_b, cov_b, radius_b = cross_spectrum_confidence_ellipse(result, freq_idx, alpha=ALPHA)
         ex_b, ey_b = _ellipse_boundary(center_b, cov_b, radius_b)
 
         # --- Jackknife ellipse ---
@@ -210,9 +209,12 @@ def main() -> None:
         # --- Bootstrap scatter ---
         samples = result.bootstrap_samples[:, freq_idx]
         ax.scatter(
-            np.real(samples), np.imag(samples),
-            s=SCATTER_SIZE, color=OKABE_ITO["sky_blue"],
-            alpha=SCATTER_ALPHA, linewidths=0,
+            np.real(samples),
+            np.imag(samples),
+            s=SCATTER_SIZE,
+            color=OKABE_ITO["sky_blue"],
+            alpha=SCATTER_ALPHA,
+            linewidths=0,
         )
 
         # --- Ellipses ---
@@ -233,14 +235,24 @@ def main() -> None:
         ax.set_title(label, fontsize=7)
 
         # Symmetric square limits from the widest ellipse and vectors.
-        all_re = np.concatenate([
-            np.real(samples), ex_b, ex_j, ex_a,
-            [0.0, center_b[0], float(s_xy_true[freq_idx])],
-        ])
-        all_im = np.concatenate([
-            np.imag(samples), ey_b, ey_j, ey_a,
-            [0.0, center_b[1], 0.0],
-        ])
+        all_re = np.concatenate(
+            [
+                np.real(samples),
+                ex_b,
+                ex_j,
+                ex_a,
+                [0.0, center_b[0], float(s_xy_true[freq_idx])],
+            ]
+        )
+        all_im = np.concatenate(
+            [
+                np.imag(samples),
+                ey_b,
+                ey_j,
+                ey_a,
+                [0.0, center_b[1], 0.0],
+            ]
+        )
         lim = max(np.abs(all_re).max(), np.abs(all_im).max()) * 1.08
         ax.set_xlim(-lim, lim)
         ax.set_ylim(-lim, lim)
@@ -250,10 +262,40 @@ def main() -> None:
             legend_proxies = [
                 ax.scatter([], [], s=10, color=OKABE_ITO["sky_blue"], label="Bootstrap samples"),
                 ax.plot([], [], color=OKABE_ITO["blue"], lw=1.0, label="MFDB 95% ellipse")[0],
-                ax.plot([], [], color=OKABE_ITO["orange"], lw=1.0, ls="--", label="Jackknife 95% ellipse")[0],
-                ax.plot([], [], color=OKABE_ITO["bluish_green"], lw=1.0, ls=":", label="Analytic 95% ellipse")[0],
-                ax.plot([], [], color=OKABE_ITO["blue"], lw=1.2, marker=">", ms=4, label="Point estimate")[0],
-                ax.plot([], [], color=OKABE_ITO["vermillion"], lw=1.2, marker=">", ms=4, label=r"True $S_{xy}$")[0],
+                ax.plot(
+                    [],
+                    [],
+                    color=OKABE_ITO["orange"],
+                    lw=1.0,
+                    ls="--",
+                    label="Jackknife 95% ellipse",
+                )[0],
+                ax.plot(
+                    [],
+                    [],
+                    color=OKABE_ITO["bluish_green"],
+                    lw=1.0,
+                    ls=":",
+                    label="Analytic 95% ellipse",
+                )[0],
+                ax.plot(
+                    [],
+                    [],
+                    color=OKABE_ITO["blue"],
+                    lw=1.2,
+                    marker=">",
+                    ms=4,
+                    label="Point estimate",
+                )[0],
+                ax.plot(
+                    [],
+                    [],
+                    color=OKABE_ITO["vermillion"],
+                    lw=1.2,
+                    marker=">",
+                    ms=4,
+                    label=r"True $S_{xy}$",
+                )[0],
             ]
 
     fig.legend(

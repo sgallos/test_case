@@ -235,9 +235,7 @@ class TestHighLevel:
         result = mfdb_coherence(x, y, fs=1.0, n_iterations=200, rng=42, phase_correction=False)
         assert np.median(result.ci_lower) > 0.0
 
-    def test_phase_correction_ci_ordered(
-        self, var1_signals: tuple[np.ndarray, np.ndarray]
-    ) -> None:
+    def test_phase_correction_ci_ordered(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
         x, y = var1_signals
         result = mfdb_coherence(x, y, fs=1.0, n_iterations=100, rng=7, phase_correction=True)
         assert (result.ci_lower <= result.ci_upper).all()

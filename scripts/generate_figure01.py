@@ -148,27 +148,25 @@ def _compute_data(
     )
 
     # Point estimate and naive CI
-    point_est = _coherence_from_csm(csm)              # (n_freq,)
-    coh_boot = _coherence_from_csm(csm_boot)          # (n_iter, n_freq)
+    point_est = _coherence_from_csm(csm)  # (n_freq,)
+    coh_boot = _coherence_from_csm(csm_boot)  # (n_iter, n_freq)
     ci_lo_naive = np.percentile(coh_boot, 100.0 * ALPHA / 2.0, axis=0)
     ci_hi_naive = np.percentile(coh_boot, 100.0 * (1.0 - ALPHA / 2.0), axis=0)
 
     # Signed-projection (corrected) bootstrap distribution
     s_xy_hat = csm[:, 0, 1]
     hat_unit = s_xy_hat / np.maximum(np.abs(s_xy_hat), _EIGENVALUE_FLOOR)
-    p_boot = np.real(csm_boot[:, :, 0, 1] * np.conj(hat_unit))   # (n_iter, n_freq)
+    p_boot = np.real(csm_boot[:, :, 0, 1] * np.conj(hat_unit))  # (n_iter, n_freq)
     auto_denom = np.sqrt(
         np.maximum(
             np.real(csm_boot[:, :, 0, 0]) * np.real(csm_boot[:, :, 1, 1]),
             _EIGENVALUE_FLOOR,
         )
     )
-    q_boot = p_boot / auto_denom                                    # signed sqrt coherence
-    coh_boot_corr = np.clip(q_boot, 0.0, 1.0) ** 2                # (n_iter, n_freq)
+    q_boot = p_boot / auto_denom  # signed sqrt coherence
+    coh_boot_corr = np.clip(q_boot, 0.0, 1.0) ** 2  # (n_iter, n_freq)
     ci_lo_corr = np.clip(np.percentile(q_boot, 100.0 * ALPHA / 2.0, axis=0), 0.0, 1.0) ** 2
-    ci_hi_corr = np.clip(
-        np.percentile(q_boot, 100.0 * (1.0 - ALPHA / 2.0), axis=0), 0.0, 1.0
-    ) ** 2
+    ci_hi_corr = np.clip(np.percentile(q_boot, 100.0 * (1.0 - ALPHA / 2.0), axis=0), 0.0, 1.0) ** 2
 
     # Jackknife for display realization
     res_jk = jackknife_coherence(x, y, **jk_kwargs)
@@ -193,17 +191,15 @@ def _compute_data(
     peak_freq_indices = np.array([int(np.argmin(np.abs(freqs - f))) for f in peak_freqs])
 
     # Slice to peak frequencies for panel data
-    coh_boot_peaks = coh_boot[:, peak_freq_indices]              # (n_iter, 3)
-    coh_boot_corr_peaks = coh_boot_corr[:, peak_freq_indices]   # (n_iter, 3)
-    sxy_boot_peaks = csm_boot[:, peak_freq_indices, 0, 1]        # (n_iter, 3) complex
-    csm_peaks = csm[peak_freq_indices]                            # (3, 2, 2) complex
-    eigencoeffs_peaks = eigencoeffs[:, :, peak_freq_indices]     # (2, n_tapers, 3)
-    s_xy_true_peaks = s_xy_true[peak_freq_indices]               # (3,) complex
+    coh_boot_peaks = coh_boot[:, peak_freq_indices]  # (n_iter, 3)
+    coh_boot_corr_peaks = coh_boot_corr[:, peak_freq_indices]  # (n_iter, 3)
+    sxy_boot_peaks = csm_boot[:, peak_freq_indices, 0, 1]  # (n_iter, 3) complex
+    csm_peaks = csm[peak_freq_indices]  # (3, 2, 2) complex
+    eigencoeffs_peaks = eigencoeffs[:, :, peak_freq_indices]  # (2, n_tapers, 3)
+    s_xy_true_peaks = s_xy_true[peak_freq_indices]  # (3,) complex
 
     # --- Coverage analysis ---
-    cov_naive, cov_corrected, cov_jk = _run_coverage_analysis(
-        truth, band_variances=band_variances
-    )
+    cov_naive, cov_corrected, cov_jk = _run_coverage_analysis(truth, band_variances=band_variances)
 
     return {
         "freqs": freqs,
@@ -709,11 +705,15 @@ def main(force_recompute: bool = False) -> None:
         ax.tick_params(labelsize=6)
 
         all_re = np.concatenate(
-            [np.real(sxy_samples), ex_b, ex_j, ex_a, [0.0, center_b[0], float(np.real(s_xy_true_peaks[i]))]]
+            [
+                np.real(sxy_samples),
+                ex_b,
+                ex_j,
+                ex_a,
+                [0.0, center_b[0], float(np.real(s_xy_true_peaks[i]))],
+            ]
         )
-        all_im = np.concatenate(
-            [np.imag(sxy_samples), ey_b, ey_j, ey_a, [0.0, center_b[1], 0.0]]
-        )
+        all_im = np.concatenate([np.imag(sxy_samples), ey_b, ey_j, ey_a, [0.0, center_b[1], 0.0]])
         lim = max(np.abs(all_re).max(), np.abs(all_im).max()) * 1.08
         ax.set_xlim(-lim, lim)
         ax.set_ylim(-lim, lim)

@@ -310,9 +310,7 @@ class TestMfdbCrossSpectrum:
         with pytest.raises(ValueError, match="alpha"):
             mfdb_cross_spectrum(x, y, fs=1.0, alpha=1.5)
 
-    def test_invalid_n_iterations_raises(
-        self, var1_signals: tuple[np.ndarray, np.ndarray]
-    ) -> None:
+    def test_invalid_n_iterations_raises(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
         x, y = var1_signals
         with pytest.raises(ValueError, match="n_iterations"):
             mfdb_cross_spectrum(x, y, fs=1.0, n_iterations=0)
