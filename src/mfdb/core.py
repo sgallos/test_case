@@ -553,6 +553,7 @@ def mfdb_coherence(
     n_tapers: int | None = None,
     rng: np.random.Generator | int | None = None,
     return_samples: bool = False,
+    phase_correction: bool = True,
 ) -> MFDBResult:
     r"""Estimate magnitude-squared coherence with bivariate MFDB CIs.
 
@@ -578,7 +579,16 @@ def mfdb_coherence(
     rng : numpy.random.Generator, int, or None, optional
         Random source. ``int`` is interpreted as a seed.
     return_samples : bool, optional
-        If True, retain the full bootstrap distribution in the result.
+        If True, retain the bootstrap magnitude-squared coherence distribution
+        in the result. Default False.
+    phase_correction : bool, optional
+        If True (default), project each bootstrap coherency sample onto the
+        direction of the point estimate before squaring. This maps samples
+        that are on the opposite side of the complex plane to a signed value
+        that is clipped to zero, analogous to the clip-before-square fix
+        applied in Fisher-z and jackknife CIs. Eliminates the positive bias
+        in :attr:`~MFDBResult.ci_lower` at near-null coherence. Set to False
+        to recover the naive magnitude-squared quantile CI.
 
     Returns
     -------
@@ -590,6 +600,29 @@ def mfdb_coherence(
     ------
     ValueError
         If the two signals do not have identical shape.
+
+    Notes
+    -----
+    With ``phase_correction=True`` the CI is derived from the signed
+    square-root-of-coherence
+
+    .. math::
+
+        q^{*(b)}(f) =
+            \frac{\operatorname{Re}\!\left[
+                \hat{S}^{*(b)}_{XY}(f)\,
+                \dfrac{\overline{\hat{S}_{XY}(f)}}{|\hat{S}_{XY}(f)|}
+            \right]}{\sqrt{\hat{S}^{*(b)}_{XX}(f)\,\hat{S}^{*(b)}_{YY}(f)}}
+
+    Each bootstrap cross-spectrum is projected onto the unit direction of
+    the point-estimate cross-spectrum and then normalised by the bootstrap
+    auto-spectral product.  This is equivalent to projecting the bootstrap
+    coherency onto the direction of the point-estimate coherency, since
+    :math:`\hat{S}_{XY}/|\hat{S}_{XY}| = \hat{\gamma}/|\hat{\gamma}|`.
+    The CI bounds are
+    :math:`\operatorname{clip}(q^{*(\alpha/2)}, 0, 1)^2` and
+    :math:`\operatorname{clip}(q^{*(1-\alpha/2)}, 0, 1)^2`.
+    The point estimate is :math:`|\hat{\gamma}_{XY}|^2` in both cases.
     """
     _validate_alpha(alpha)
     frequencies, csm, csm_boot = _bivariate_mfdb_bootstrap(
@@ -601,13 +634,19 @@ def mfdb_coherence(
         n_tapers=n_tapers,
         rng=rng,
     )
-    return _summarize(
-        frequencies,
-        _coherence_from_csm(csm),
-        _coherence_from_csm(csm_boot),
-        alpha,
-        return_samples,
-    )
+    point_estimate = _coherence_from_csm(csm)
+    samples = _coherence_from_csm(csm_boot)
+    if phase_correction:
+        ci_lower, ci_upper = _coherence_ci_signed(csm, csm_boot, alpha)
+        return MFDBResult(
+            frequencies=frequencies,
+            point_estimate=point_estimate,
+            ci_lower=ci_lower,
+            ci_upper=ci_upper,
+            alpha=alpha,
+            bootstrap_samples=samples if return_samples else None,
+        )
+    return _summarize(frequencies, point_estimate, samples, alpha, return_samples)
 
 
 def mfdb_coherency(
@@ -974,6 +1013,57 @@ def _bivariate_mfdb_bootstrap(
         generator, std_residuals, csm_sqrt, n_iterations
     )
     return frequencies, csm, _bootstrap_csm(bootstrap_eigencoeffs)
+
+
+def _coherence_ci_signed(
+    csm: NDArray[np.complexfloating],
+    csm_boot: NDArray[np.complexfloating],
+    alpha: float,
+) -> tuple[NDArray[np.floating], NDArray[np.floating]]:
+    r"""Phase-corrected coherence CI via signed projection of the cross-spectrum.
+
+    Projects each bootstrap cross-spectrum sample onto the unit direction of
+    the point-estimate cross-spectrum, then normalises by the bootstrap
+    auto-spectral product to obtain a signed square-root-of-coherence quantity
+    :math:`q^{*(b)}`.  Clipping :math:`q^{*(b)}` to :math:`[0,1]` before
+    squaring maps samples on the wrong side of the complex plane to zero,
+    eliminating the positive bias in the CI lower bound at near-null coherence.
+
+    Equivalent to projecting the bootstrap *coherency* onto the direction of
+    the point-estimate coherency, since
+    :math:`\hat{S}_{XY}/|\hat{S}_{XY}| = \hat{\gamma}/|\hat{\gamma}|`
+    (the auto-spectrum factors cancel in the unit vector).
+
+    Parameters
+    ----------
+    csm : NDArray[np.complexfloating]
+        Point-estimate cross-spectral matrix. Shape ``(n_frequencies, 2, 2)``.
+    csm_boot : NDArray[np.complexfloating]
+        Bootstrap cross-spectral matrices. Shape
+        ``(n_iterations, n_frequencies, 2, 2)``.
+    alpha : float
+        Two-sided significance level.
+
+    Returns
+    -------
+    ci_lower, ci_upper : NDArray[np.floating]
+        Each shape ``(n_frequencies,)``, values in ``[0, 1]``.
+    """
+    s_xy_hat = csm[..., 0, 1]  # (n_freq,)
+    hat_unit = s_xy_hat / np.maximum(np.abs(s_xy_hat), _EIGENVALUE_FLOOR)
+    # Signed projected cross-spectrum: Re[S_xy*(b) * conj(ê)]
+    p_boot = np.real(csm_boot[..., 0, 1] * np.conj(hat_unit))  # (n_iter, n_freq)
+    # Divide by bootstrap auto-spectral sqrt to get signed sqrt(coherence)
+    auto_denom = np.sqrt(
+        np.maximum(
+            np.real(csm_boot[..., 0, 0]) * np.real(csm_boot[..., 1, 1]),
+            _EIGENVALUE_FLOOR,
+        )
+    )
+    q_boot = p_boot / auto_denom  # (n_iter, n_freq)
+    ci_lower = np.clip(np.percentile(q_boot, 100.0 * alpha / 2.0, axis=0), 0.0, 1.0) ** 2
+    ci_upper = np.clip(np.percentile(q_boot, 100.0 * (1.0 - alpha / 2.0), axis=0), 0.0, 1.0) ** 2
+    return ci_lower, ci_upper
 
 
 def _validate_n_iterations(n_iterations: int) -> None:

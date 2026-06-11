@@ -81,7 +81,7 @@ def _draw_arrow(
         "",
         xy=end,
         xytext=(0.0, 0.0),
-        arrowprops=dict(arrowstyle="-|>", color=color, lw=1.2, mutation_scale=7),
+        arrowprops={"arrowstyle": "-|>", "color": color, "lw": 1.2, "mutation_scale": 7},
         zorder=zorder,
     )
 
@@ -173,7 +173,7 @@ def main() -> None:
 
     # Eigencoefficients and CSM for jackknife and analytic ellipses.
     signals = np.stack([x, y], axis=0)
-    frequencies, eigencoeffs = multitaper_eigencoefficients(
+    _, eigencoeffs = multitaper_eigencoefficients(
         signals, fs=FS, time_half_bandwidth=TIME_HALF_BANDWIDTH
     )
     csm = cross_spectral_matrix(eigencoeffs)  # (n_freq, 2, 2)

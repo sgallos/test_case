@@ -202,3 +202,51 @@ class TestHighLevel:
         x, y = var1_signals
         with pytest.raises(ValueError, match="alpha must be in"):
             mfdb_coherence(x, y, fs=1.0, alpha=1.5, rng=42)
+
+    def test_phase_correction_same_point_estimate(
+        self, var1_signals: tuple[np.ndarray, np.ndarray]
+    ) -> None:
+        x, y = var1_signals
+        naive = mfdb_coherence(x, y, fs=1.0, n_iterations=100, rng=7, phase_correction=False)
+        corrected = mfdb_coherence(x, y, fs=1.0, n_iterations=100, rng=7, phase_correction=True)
+        np.testing.assert_array_equal(naive.point_estimate, corrected.point_estimate)
+
+    def test_phase_correction_ci_lower_nonnegative(
+        self, var1_signals: tuple[np.ndarray, np.ndarray]
+    ) -> None:
+        x, y = var1_signals
+        result = mfdb_coherence(x, y, fs=1.0, n_iterations=100, rng=7, phase_correction=True)
+        assert (result.ci_lower >= 0.0).all()
+
+    def test_phase_correction_ci_lower_zero_at_null(self) -> None:
+        """At near-null coherence the corrected CI lower bound should be zero."""
+        rng = np.random.default_rng(42)
+        x = rng.standard_normal(2048)
+        y = rng.standard_normal(2048)  # independent -> true coherence = 0 everywhere
+        result = mfdb_coherence(x, y, fs=1.0, n_iterations=200, rng=42, phase_correction=True)
+        # The median lower bound should be 0 (most frequencies have no coherence).
+        assert np.median(result.ci_lower) == 0.0
+
+    def test_phase_correction_false_ci_lower_nonzero_at_null(self) -> None:
+        """Without correction, ci_lower > 0 even when true coherence = 0."""
+        rng = np.random.default_rng(42)
+        x = rng.standard_normal(2048)
+        y = rng.standard_normal(2048)
+        result = mfdb_coherence(x, y, fs=1.0, n_iterations=200, rng=42, phase_correction=False)
+        assert np.median(result.ci_lower) > 0.0
+
+    def test_phase_correction_ci_ordered(
+        self, var1_signals: tuple[np.ndarray, np.ndarray]
+    ) -> None:
+        x, y = var1_signals
+        result = mfdb_coherence(x, y, fs=1.0, n_iterations=100, rng=7, phase_correction=True)
+        assert (result.ci_lower <= result.ci_upper).all()
+
+    def test_phase_correction_narrower_at_null(self) -> None:
+        """Corrected CI lower bound ≤ naive at all frequencies (correction only shrinks)."""
+        rng = np.random.default_rng(42)
+        x = rng.standard_normal(2048)
+        y = rng.standard_normal(2048)
+        naive = mfdb_coherence(x, y, fs=1.0, n_iterations=200, rng=0, phase_correction=False)
+        corrected = mfdb_coherence(x, y, fs=1.0, n_iterations=200, rng=0, phase_correction=True)
+        assert (corrected.ci_lower <= naive.ci_lower).all()

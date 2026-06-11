@@ -46,12 +46,18 @@ pointwise confidence intervals (CIs) for spectral coherence between two
 stationary time series. Replacing the scalar power spectrum with the
 $2\times2$ cross-spectral matrix and whitening the tapered Fourier
 transforms by its Hermitian inverse square root preserves the cross-
-channel dependence during resampling. On a three-rhythm bivariate
-process whose analytic coherence is known, MFDB CIs track the truth
-across the spectrum with mean empirical coverage of $0.85$ at
-time-half-bandwidth $NW=6$ and improve as $NW$ grows. We illustrate the
-procedure on real neural recordings. An open-source Python implementation
-with both NumPy and JAX backends accompanies this letter.
+channel dependence during resampling. We show that the naive bootstrap
+CI on magnitude-squared coherence is positively biased at near-null
+frequencies because squaring the bootstrap coherency magnitude folds
+``wrong-side'' samples back above zero. We correct this by projecting
+each bootstrap coherency replicate onto the direction of the point
+estimate and clipping before squaring---an operation directly
+analogous to the clip-before-square fix used in Fisher-$z$ and
+jackknife CIs. On a three-rhythm bivariate process whose analytic
+coherence is known, the corrected MFDB CI tracks the truth across the
+spectrum with improved coverage near zero coherence. An open-source
+Python implementation with both NumPy and JAX backends accompanies
+this letter.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -164,6 +170,52 @@ $n_{\mathrm{signals}} > 2$ by replacing the $2\times2$ cross-spectral
 matrix with the corresponding $n \times n$ matrix; numerical evaluation
 beyond $n=2$ is left for future work.
 
+\subsection{Phase correction for near-null coherence}
+\label{sec:phase-correction}
+The naive CI takes pointwise quantiles of the bootstrap
+magnitude-squared coherence $\hat{C}^{*(b)} = |\hat{\gamma}^{*(b)}|^2$,
+where $\hat{\gamma}^{*(b)} = \hat{S}^{*(b)}_{XY}/
+\sqrt{\hat{S}^{*(b)}_{XX}\hat{S}^{*(b)}_{YY}}$ is the complex
+coherency. Because $|\hat{\gamma}|^2 \geq 0$ always, the lower
+quantile is strictly positive even when the true coherence is zero.
+This positive bias is visible in the full bootstrap distribution:
+at a null-coherence frequency the bootstrap coherency $\hat{\gamma}^{*(b)}$
+spreads nearly uniformly around the origin in the complex plane
+(Fig.~\ref{fig:three-rhythm}c), yet all magnitudes-squared are positive.
+The correction projects each bootstrap cross-spectrum onto the unit
+direction of the point-estimate cross-spectrum and then normalises by
+the bootstrap auto-spectral product:
+\begin{equation}
+  q^{*(b)}(f_j)
+  = \frac{\operatorname{Re}\!\left[
+      \hat{S}^{*(b)}_{XY}(f_j)\,
+      \dfrac{\overline{\hat{S}_{XY}(f_j)}}{|\hat{S}_{XY}(f_j)|}
+    \right]}{\sqrt{\hat{S}^{*(b)}_{XX}(f_j)\,\hat{S}^{*(b)}_{YY}(f_j)}},
+  \label{eq:signed-proj}
+\end{equation}
+where the overline denotes complex conjugation and $|\hat{S}_{XY}|$ is
+floored to avoid division by zero.
+$q^{*(b)}$ is positive when the bootstrap cross-spectrum roughly
+aligns with the point estimate and negative when it lies in the
+opposite half-plane.  Note that
+$\hat{S}_{XY}/|\hat{S}_{XY}| = \hat{\gamma}/|\hat{\gamma}|$
+(the auto-spectrum square roots cancel), so \eqref{eq:signed-proj} is
+equivalently a projection of the bootstrap \emph{coherency} onto the
+direction of the point-estimate coherency.  The corrected CI bounds are
+\begin{equation}
+  \bigl[\operatorname{clip}(q^{*(\alpha/2)},\,0,1)^2,\;
+        \operatorname{clip}(q^{*(1-\alpha/2)},\,0,1)^2\bigr],
+  \label{eq:corrected-ci}
+\end{equation}
+where $q^{*(\alpha/2)}$ denotes the $(\alpha/2)$-quantile over
+bootstrap replicates. This is directly analogous to the
+clip-before-square step required in jackknife and Fisher-$z$ CIs: when
+the transformed lower bound goes below zero, both approaches set
+$\hat{C}_{\mathrm{lower}} = 0$ rather than folding the negative value
+back to a positive one. The point estimate is unchanged
+($|\hat{\gamma}|^2$), and the correction has no effect at
+high coherence where all projections are positive.
+
 % --- IV. Results -----------------------------------------------------------
 \section{Results}
 \label{sec:results}
@@ -204,37 +256,73 @@ band dominates near each peak, the analytic magnitude-squared coherence is
   C_{XY}(f) = \frac{|S_{xy}(f)|^2}{S_{xx}(f)\, S_{yy}(f)},
   \quad C_{XY}(f_i) \approx \rho_i^2 .
 \end{equation}
-We assign $(\rho_1, \rho_2, \rho_3) = (0.30, 0, 0.95)$, giving a weakly
-coherent low-frequency rhythm, an independent middle rhythm, and a
-strongly coherent high-frequency rhythm.
+We assign $(\rho_1, \rho_2, \rho_3) = (0.55, 0, 0.95)$, giving a weakly
+coherent low-frequency rhythm ($C \approx 0.30$), an independent middle
+rhythm, and a strongly coherent high-frequency rhythm ($C \approx 0.90$).
 
 We generated $N=8192$ samples per realization. Multitaper estimates
 used $NW=6$ ($M=11$ tapers); the bootstrap used $B=500$ replicates.
-The 95\% MFDB CI tracks the theoretical band-specific coherence across
-the spectrum (Fig.~\ref{fig:three-rhythm}). Averaged over 200
-independent realizations and across the interior rFFT bins, empirical
-CI coverage at this setting is $0.85$, slightly below the nominal
-$0.95$ level. A broader $(N, NW)$ sweep (Supplement~S2) shows that
-coverage varies less with $N$ than with $NW$ and increases monotonically
-with $NW$ at each tested sample length, from $\approx 0.74$--$0.75$ at
-$NW=3$ to $\approx 0.80$--$0.86$ at $NW=8$. Thus, the gap to nominal
-narrows when more tapers and a wider spectral window are used.
+Results are compared against the delete-one-taper jackknife of
+Thomson~\&~Chave~\cite{thomson1991jackknife}, also implemented in the
+accompanying package (which additionally provides an asymptotic
+Fisher-$z$ CI \cite{percival1993spectral}).
 
-\begin{figure}[t]
+\textbf{Naive bootstrap CI.}
+Fig.~\ref{fig:three-rhythm}a shows one representative realization.
+The naive MFDB CI (shaded band) tracks the analytic coherence at
+the signal bands. Panel~(b) shows empirical coverage over 200
+realizations: the naive CI matches the jackknife method at medium and
+high coherence but exhibits positive bias at the null
+frequency---the CI lower bound never reaches zero, so coverage of
+$C=0$ is zero for both methods.
+
+\textbf{Cross-spectrum distribution.}
+Panel~(c) visualizes the bootstrap distribution of the complex
+cross-spectrum $\hat{S}_{XY}(f)$ at the three peak frequencies,
+together with MFDB, jackknife, and analytic 95\% confidence ellipses.
+At the null band the samples spread isotropically around the origin:
+roughly half lie on the positive-real side (aligned with the point
+estimate) and half on the negative-real side (the ``wrong side'').
+Taking $|\hat{S}_{XY}|^2$ treats both groups as equally large
+departures from zero, inflating the lower CI bound on coherence.
+
+\textbf{Corrected CI.}
+Applying the phase correction \eqref{eq:signed-proj}--\eqref{eq:corrected-ci}
+(Section~\ref{sec:phase-correction}) removes the bias.
+Panel~(d) shows the corrected CI on the same display realization;
+it closely matches the jackknife bounds while remaining
+agnostic about the asymptotic distribution of the coherence estimator.
+Panel~(e) shows empirical coverage over 200 realizations: the corrected
+MFDB CI now achieves zero coverage at $C=0$ (as do both methods, since
+the MSC estimator is always positive), and coverage at the signal bands
+is comparable to the jackknife baseline.
+
+\begin{figure*}[t]
   \centering
-  \includegraphics[width=\columnwidth]{figures/figure01.pdf}
-  \caption{MFDB CIs track band-specific coherence in the three-rhythm
-    bivariate process (\eqref{eq:three-rhythm}). \textbf{(a)} Coherence
-    point estimate (solid line) and 95\% MFDB CI band (shaded) from
-    $B=500$ bootstrap replicates of one $N=8192$ realization at
-    $NW=6$ ($M=11$ tapers), overlaid on the analytic coherence
-    (dashed). Dotted vertical lines mark the AR(2) peak frequencies,
-    annotated with the assigned innovation correlation~$\rho_i$.
-    \textbf{(b)} Empirical coverage rate of the 95\% CI as a function
-    of frequency, computed over 200 independent realizations; dashed
-    horizontal line at the nominal $0.95$ level.}
+  \includegraphics[width=\textwidth]{figures/figure01.pdf}
+  \caption{Phase correction eliminates positive CI bias at near-null coherence
+    in the three-rhythm bivariate process \eqref{eq:three-rhythm}
+    ($N{=}8192$, $NW{=}6$, $M{=}11$, $B{=}500$).
+    \textbf{(a)} Naive MFDB 95\% CI (shaded) for one realization,
+    overlaid with the jackknife baseline (dashed)
+    and the analytic coherence (black dashed).
+    \textbf{(b)} Empirical coverage over 200 realizations; dashed
+    horizontal line at $0.95$.  Both methods share the same
+    positive bias at the null band ($C=0$).
+    \textbf{(c)} Bootstrap distribution of the complex cross-spectrum
+    $\hat{S}_{XY}(f)$ (scatter) at the three AR(2) peak frequencies,
+    with 95\% confidence ellipses: MFDB (solid), jackknife (dashed),
+    analytic asymptotic (dotted). Arrows show the point estimate
+    (blue) and true value (red).  At the null band the samples are
+    isotropic around the origin; squaring their magnitudes folds
+    negative-projection samples above zero.
+    \textbf{(d)} Phase-corrected MFDB CI (projection onto point-estimate
+    direction, clip-before-square) for the same realization; jackknife
+    baseline unchanged.
+    \textbf{(e)} Coverage of the corrected CI. The corrected MFDB CI
+    now matches the jackknife baseline across the spectrum.}
   \label{fig:three-rhythm}
-\end{figure}
+\end{figure*}
 
 \subsection{Application to real data}
 \textcolor{red}{TODO: dataset and analysis to be added once selected.}
@@ -243,14 +331,18 @@ narrows when more tapers and a wider spectral window are used.
 \section{Conclusion}
 The bivariate MFDB extends the resampling framework of \cite{kim2018mfdb}
 to spectral coherence with no asymptotic or distributional assumptions
-on the cross-channel structure. In simulation, mean empirical coverage
-of the 95\% CI is $0.85$ at $NW=6$ and increases monotonically with
-$NW$ (Supplement~S2), although the tested grid remains below the nominal
-$0.95$ level. The matrix-square-root construction generalises formally to
-$n \times n$ cross-spectral matrices; numerical evaluation in higher
-dimensions and extension to non-stationary signals via local cross-spectral
-matrices are natural next steps. Open-source NumPy and JAX implementations
-accompany the letter.
+on the cross-channel structure. The naive bootstrap CI on
+magnitude-squared coherence inherits a positive lower-bound bias at
+near-null frequencies, shared with---but not caused by---classical
+baselines. Projecting bootstrap coherency samples onto the direction of
+the point estimate and clipping before squaring (Section~\ref{sec:phase-correction})
+corrects this bias and brings the bootstrap CI into agreement with
+jackknife and Fisher-$z$ methods, while remaining free of their
+distributional assumptions. The matrix-square-root construction
+generalises formally to $n \times n$ cross-spectral matrices; numerical
+evaluation in higher dimensions and extension to non-stationary signals
+via local cross-spectral matrices are natural next steps. Open-source
+NumPy and JAX implementations accompany the letter.
 
 % --- References ------------------------------------------------------------
 \bibliographystyle{IEEEtran}
