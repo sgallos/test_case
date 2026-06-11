@@ -29,6 +29,7 @@ from scipy.stats import chi2
 from scipy.stats import f as f_dist
 
 from mfdb.core import (
+    _EIGENVALUE_FLOOR,  # type: ignore[attr-defined]
     _bivariate_mfdb_bootstrap,  # type: ignore[attr-defined]
     _coherence_ci_signed,  # type: ignore[attr-defined]
     _coherence_from_csm,  # type: ignore[attr-defined]
@@ -58,7 +59,6 @@ XLIM_HZ: tuple[float, float] = (0.0, 0.30)
 N_ELLIPSE_POINTS: int = 300
 SCATTER_ALPHA: float = 0.15
 SCATTER_SIZE: float = 1.5
-_EPS: float = 1e-12
 
 
 def _output_dir() -> Path:
@@ -86,6 +86,45 @@ def _simulate_pair(seed: int, *, band_variances: np.ndarray) -> tuple[np.ndarray
 # ---------------------------------------------------------------------------
 
 
+def _run_coverage_analysis(
+    truth: np.ndarray,
+    *,
+    band_variances: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Run coverage sweep; return mean coverage at each frequency for naive, corrected, JK."""
+    bv_kwargs = {
+        "fs": FS,
+        "n_iterations": N_BOOTSTRAP,
+        "time_half_bandwidth": TIME_HALF_BANDWIDTH,
+        "n_tapers": None,
+    }
+    jk_kwargs = {"fs": FS, "alpha": ALPHA, "time_half_bandwidth": TIME_HALF_BANDWIDTH}
+
+    n_freq = len(truth)
+    print(f"Computing coverage over {N_REALIZATIONS_FOR_COVERAGE} realizations...", flush=True)
+    covered_naive = np.empty((N_REALIZATIONS_FOR_COVERAGE, n_freq), dtype=bool)
+    covered_corrected = np.empty((N_REALIZATIONS_FOR_COVERAGE, n_freq), dtype=bool)
+    covered_jk = np.empty((N_REALIZATIONS_FOR_COVERAGE, n_freq), dtype=bool)
+
+    for i in range(N_REALIZATIONS_FOR_COVERAGE):
+        seed = COVERAGE_BASE_SEED + i
+        xi, yi = _simulate_pair(seed, band_variances=band_variances)
+        _, csm_i, csm_boot_i = _bivariate_mfdb_bootstrap(xi, yi, rng=seed, **bv_kwargs)
+
+        coh_boot_i = _coherence_from_csm(csm_boot_i)
+        ci_lo_i = np.percentile(coh_boot_i, 100.0 * ALPHA / 2.0, axis=0)
+        ci_hi_i = np.percentile(coh_boot_i, 100.0 * (1.0 - ALPHA / 2.0), axis=0)
+        ci_lo_c, ci_hi_c = _coherence_ci_signed(csm_i, csm_boot_i, ALPHA)
+
+        covered_naive[i] = (ci_lo_i <= truth) & (truth <= ci_hi_i)
+        covered_corrected[i] = (ci_lo_c <= truth) & (truth <= ci_hi_c)
+
+        res_jk_i = jackknife_coherence(xi, yi, **jk_kwargs)
+        covered_jk[i] = (res_jk_i.ci_lower <= truth) & (truth <= res_jk_i.ci_upper)
+
+    return covered_naive.mean(axis=0), covered_corrected.mean(axis=0), covered_jk.mean(axis=0)
+
+
 def _compute_data(
     *,
     bands: np.ndarray,
@@ -94,13 +133,13 @@ def _compute_data(
     correlations: np.ndarray,
 ) -> dict[str, np.ndarray]:
     """Run all expensive computations for Figure 1 and return a flat dict of arrays."""
-    bv_kwargs: dict = {
+    bv_kwargs = {
         "fs": FS,
         "n_iterations": N_BOOTSTRAP,
         "time_half_bandwidth": TIME_HALF_BANDWIDTH,
         "n_tapers": None,
     }
-    jk_kwargs: dict = {"fs": FS, "alpha": ALPHA, "time_half_bandwidth": TIME_HALF_BANDWIDTH}
+    jk_kwargs = {"fs": FS, "alpha": ALPHA, "time_half_bandwidth": TIME_HALF_BANDWIDTH}
 
     # --- Display realization: single bootstrap run ---
     x, y = _simulate_pair(DISPLAY_REALIZATION_SEED, band_variances=band_variances)
@@ -116,12 +155,12 @@ def _compute_data(
 
     # Signed-projection (corrected) bootstrap distribution
     s_xy_hat = csm[:, 0, 1]
-    hat_unit = s_xy_hat / np.maximum(np.abs(s_xy_hat), _EPS)
+    hat_unit = s_xy_hat / np.maximum(np.abs(s_xy_hat), _EIGENVALUE_FLOOR)
     p_boot = np.real(csm_boot[:, :, 0, 1] * np.conj(hat_unit))   # (n_iter, n_freq)
     auto_denom = np.sqrt(
         np.maximum(
             np.real(csm_boot[:, :, 0, 0]) * np.real(csm_boot[:, :, 1, 1]),
-            _EPS,
+            _EIGENVALUE_FLOOR,
         )
     )
     q_boot = p_boot / auto_denom                                    # signed sqrt coherence
@@ -162,27 +201,9 @@ def _compute_data(
     s_xy_true_peaks = s_xy_true[peak_freq_indices]               # (3,) complex
 
     # --- Coverage analysis ---
-    print(f"Computing coverage over {N_REALIZATIONS_FOR_COVERAGE} realizations...", flush=True)
-    n_freq = len(freqs)
-    covered_naive = np.empty((N_REALIZATIONS_FOR_COVERAGE, n_freq), dtype=bool)
-    covered_corrected = np.empty((N_REALIZATIONS_FOR_COVERAGE, n_freq), dtype=bool)
-    covered_jk = np.empty((N_REALIZATIONS_FOR_COVERAGE, n_freq), dtype=bool)
-
-    for i in range(N_REALIZATIONS_FOR_COVERAGE):
-        seed = COVERAGE_BASE_SEED + i
-        xi, yi = _simulate_pair(seed, band_variances=band_variances)
-        _, csm_i, csm_boot_i = _bivariate_mfdb_bootstrap(xi, yi, rng=seed, **bv_kwargs)
-
-        coh_boot_i = _coherence_from_csm(csm_boot_i)
-        ci_lo_i = np.percentile(coh_boot_i, 100.0 * ALPHA / 2.0, axis=0)
-        ci_hi_i = np.percentile(coh_boot_i, 100.0 * (1.0 - ALPHA / 2.0), axis=0)
-        ci_lo_c, ci_hi_c = _coherence_ci_signed(csm_i, csm_boot_i, ALPHA)
-
-        covered_naive[i] = (ci_lo_i <= truth) & (truth <= ci_hi_i)
-        covered_corrected[i] = (ci_lo_c <= truth) & (truth <= ci_hi_c)
-
-        res_jk_i = jackknife_coherence(xi, yi, **jk_kwargs)
-        covered_jk[i] = (res_jk_i.ci_lower <= truth) & (truth <= res_jk_i.ci_upper)
+    cov_naive, cov_corrected, cov_jk = _run_coverage_analysis(
+        truth, band_variances=band_variances
+    )
 
     return {
         "freqs": freqs,
@@ -202,9 +223,9 @@ def _compute_data(
         "eigencoeffs_peaks": eigencoeffs_peaks,
         "s_xy_true_peaks": s_xy_true_peaks,
         "n_tapers": np.array([n_tapers]),
-        "cov_naive": covered_naive.mean(axis=0),
-        "cov_corrected": covered_corrected.mean(axis=0),
-        "cov_jk": covered_jk.mean(axis=0),
+        "cov_naive": cov_naive,
+        "cov_corrected": cov_corrected,
+        "cov_jk": cov_jk,
     }
 
 
@@ -386,7 +407,7 @@ def _plot_coverage_panel(
         out[[0, -1]] = np.nan
         return out
 
-    ax.plot(freqs, _mask(coverage_mfdb), color=OKABE_ITO["vermillion"], linewidth=0.8, label=mfdb_label)
+    ax.plot(freqs, _mask(coverage_mfdb), color=OKABE_ITO["blue"], linewidth=0.8, label=mfdb_label)
     ax.plot(
         freqs,
         _mask(coverage_jk),
@@ -435,13 +456,13 @@ def _plot_distribution_panel(
     )
     ax.axvline(
         ci_lo,
-        color=OKABE_ITO["vermillion"],
+        color=OKABE_ITO["blue"],
         lw=1.0,
         linestyle="--",
         zorder=5,
         label="95% CI",
     )
-    ax.axvline(ci_hi, color=OKABE_ITO["vermillion"], lw=1.0, linestyle="--", zorder=5)
+    ax.axvline(ci_hi, color=OKABE_ITO["blue"], lw=1.0, linestyle="--", zorder=5)
     ax.axvline(
         point_est,
         color=OKABE_ITO["blue"],
@@ -457,7 +478,7 @@ def _plot_distribution_panel(
         zorder=6,
         label="Truth",
     )
-    ax.set_xlim(0.0, 1.0)
+    ax.set_xlim(-0.03, 1.03)
     ax.set_yticks([])
     ax.tick_params(labelsize=6)
     if show_legend:
@@ -494,17 +515,16 @@ def _add_null_zoom_inset(
         linewidth=0,
     )
     for val, kw in [
-        (ci_lo, {"color": OKABE_ITO["vermillion"], "lw": 1.0, "linestyle": "--"}),
-        (ci_hi, {"color": OKABE_ITO["vermillion"], "lw": 1.0, "linestyle": "--"}),
+        (ci_lo, {"color": OKABE_ITO["blue"], "lw": 1.0, "linestyle": "--"}),
+        (ci_hi, {"color": OKABE_ITO["blue"], "lw": 1.0, "linestyle": "--"}),
         (point_est, {"color": OKABE_ITO["blue"], "lw": 0.9}),
         (truth_val, {"color": OKABE_ITO["black"], "lw": 1.0, "linestyle": ":"}),
     ]:
         if val <= zoom_max:
             inset.axvline(val, zorder=5, **kw)
-    inset.set_xlim(0.0, zoom_max)
+    inset.set_xlim(-zoom_max * 0.08, zoom_max)
     inset.set_yticks([])
     inset.tick_params(labelsize=5)
-    inset.set_xlabel("", fontsize=5)
 
 
 # ---------------------------------------------------------------------------
@@ -628,7 +648,7 @@ def main(force_recompute: bool = False) -> None:
 
     # (c) Cross-spectrum panels
     ax_c = [axes["c0"], axes["c1"], axes["c2"]]
-    for i, (ax, label) in enumerate(zip(ax_c, band_labels, strict=True)):
+    for i, (ax, _label) in enumerate(zip(ax_c, band_labels, strict=True)):
         sxy_samples = sxy_boot_peaks[:, i]
         center_b, cov_b, radius_b = _mfdb_ellipse(sxy_samples, alpha=ALPHA)
         ex_b, ey_b = _ellipse_boundary(center_b, cov_b, radius_b)
@@ -675,7 +695,7 @@ def main(force_recompute: bool = False) -> None:
             0.0,
             marker="o",
             color=OKABE_ITO["black"],
-            markersize=5,
+            markersize=3,
             linewidth=0,
             zorder=7,
             label="True $S_{xy}$" if i == 0 else None,
@@ -759,8 +779,7 @@ def main(force_recompute: bool = False) -> None:
     print(f"Saved {pdf_path}")
     print(f"Saved {png_path}")
 
-    for f0, _rho in zip(peak_freqs, BAND_CORRELATIONS, strict=True):
-        i = int(np.argmin(np.abs(freqs - f0)))
+    for f0, i in zip(peak_freqs, peak_freq_indices, strict=True):
         print(
             f"  f={f0:.3f}: truth={truth[i]:.3f} | "
             f"Naive CI=[{ci_lo_naive[i]:.3f}, {ci_hi_naive[i]:.3f}] | "

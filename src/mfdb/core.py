@@ -25,7 +25,7 @@ References
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Generic, TypeVar
+from typing import Generic, TypeVar
 
 import numpy as np
 from numpy.typing import NDArray
@@ -33,7 +33,7 @@ from scipy.signal.windows import dpss
 
 from ._random_utils import as_generator as _as_generator
 
-ArrayT = TypeVar("ArrayT", bound=Any)
+ArrayT = TypeVar("ArrayT")
 """Array element type for :class:`MFDBResult`.
 
 Bound to :class:`Any` so the dataclass admits both
@@ -235,7 +235,6 @@ def multitaper_eigencoefficients(
 
     tapers = dpss(n_time, time_half_bandwidth, n_tapers)  # (n_tapers, n_time)
 
-    # (n_signals, 1, n_time) * (1, n_tapers, n_time) -> (n_signals, n_tapers, n_time)
     tapered = signals[:, np.newaxis, :] * tapers[np.newaxis, :, :]
     eigencoeffs = np.fft.rfft(tapered, axis=-1)
     frequencies = np.fft.rfftfreq(n_time, d=1.0 / fs)
@@ -318,7 +317,6 @@ def matrix_fractional_power(
     eigenvalues = np.maximum(eigenvalues, eigenvalue_floor)
 
     n = matrices.shape[-1]
-    # Build a batched diagonal matrix of eigenvalue**power
     diag_power = (eigenvalues**power)[..., np.newaxis] * np.eye(n)
 
     eigenvectors_h = np.conj(np.swapaxes(eigenvectors, -1, -2))
@@ -720,12 +718,11 @@ def mfdb_coherency(
         n_tapers=n_tapers,
         rng=rng,
     )
-    return _summarize_coherency(
-        frequencies,
-        _coherency_from_csm(csm),
-        _coherency_from_csm(csm_boot),
-        alpha,
-        return_samples,
+    return CoherencyResult(
+        frequencies=frequencies,
+        coherency=_coherency_from_csm(csm),
+        bootstrap_samples=_coherency_from_csm(csm_boot) if return_samples else None,
+        alpha=alpha,
     )
 
 
@@ -1049,18 +1046,16 @@ def _coherence_ci_signed(
     ci_lower, ci_upper : NDArray[np.floating]
         Each shape ``(n_frequencies,)``, values in ``[0, 1]``.
     """
-    s_xy_hat = csm[..., 0, 1]  # (n_freq,)
+    s_xy_hat = csm[..., 0, 1]
     hat_unit = s_xy_hat / np.maximum(np.abs(s_xy_hat), _EIGENVALUE_FLOOR)
-    # Signed projected cross-spectrum: Re[S_xy*(b) * conj(ê)]
-    p_boot = np.real(csm_boot[..., 0, 1] * np.conj(hat_unit))  # (n_iter, n_freq)
-    # Divide by bootstrap auto-spectral sqrt to get signed sqrt(coherence)
+    p_boot = np.real(csm_boot[..., 0, 1] * np.conj(hat_unit))
     auto_denom = np.sqrt(
         np.maximum(
             np.real(csm_boot[..., 0, 0]) * np.real(csm_boot[..., 1, 1]),
             _EIGENVALUE_FLOOR,
         )
     )
-    q_boot = p_boot / auto_denom  # (n_iter, n_freq)
+    q_boot = p_boot / auto_denom
     ci_lower = np.clip(np.percentile(q_boot, 100.0 * alpha / 2.0, axis=0), 0.0, 1.0) ** 2
     ci_upper = np.clip(np.percentile(q_boot, 100.0 * (1.0 - alpha / 2.0), axis=0), 0.0, 1.0) ** 2
     return ci_lower, ci_upper
@@ -1140,18 +1135,3 @@ def _summarize(
         bootstrap_samples=bootstrap_samples if return_samples else None,
     )
 
-
-def _summarize_coherency(
-    frequencies: NDArray[np.floating],
-    coherency: NDArray[np.complexfloating],
-    bootstrap_samples: NDArray[np.complexfloating],
-    alpha: float,
-    return_samples: bool,
-) -> CoherencyResult:
-    """Assemble a :class:`CoherencyResult` from bootstrap output."""
-    return CoherencyResult(
-        frequencies=frequencies,
-        coherency=coherency,
-        bootstrap_samples=bootstrap_samples if return_samples else None,
-        alpha=alpha,
-    )

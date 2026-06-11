@@ -25,12 +25,12 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.stats import norm, t
 
-from .core import MFDBResult, _coherence_from_csm, multitaper_eigencoefficients
+from .core import MFDBResult, _coherence_from_csm, _validate_alpha, multitaper_eigencoefficients
 
 __all__ = ["fisher_z_coherence", "jackknife_coherence", "jackknife_spectrum"]
 
 _SPECTRUM_FLOOR: float = 1e-30
-"""Floor applied before taking the logarithm to guard against zero power."""
+"""Floor applied to power before taking the logarithm to guard against zero."""
 _COHERENCE_CEIL: float = 1.0 - 1e-10
 """Ceiling applied to coherence before arctanh to guard against atanh(1) = inf."""
 
@@ -72,8 +72,7 @@ def jackknife_spectrum(
         jackknife confidence interval at each frequency. The
         ``bootstrap_samples`` field is unused (set to ``None``).
     """
-    if not 0.0 < alpha < 1.0:
-        raise ValueError(f"alpha must be in the open interval (0, 1), got {alpha}.")
+    _validate_alpha(alpha)
 
     frequencies, eigencoeffs = multitaper_eigencoefficients(
         signal,
@@ -181,8 +180,7 @@ def jackknife_coherence(
     - Near coherence ``0`` or ``1``, clipping inside ``arctanh`` is
       numerical stabilization, not a modeling assumption.
     """
-    if not 0.0 < alpha < 1.0:
-        raise ValueError(f"alpha must be in the open interval (0, 1), got {alpha}.")
+    _validate_alpha(alpha)
     if signal_x.shape != signal_y.shape:
         raise ValueError(
             "signal_x and signal_y must have identical shape, got "
@@ -285,8 +283,7 @@ def fisher_z_coherence(
         If the signals differ in shape, ``alpha`` is out of range, or fewer
         than 2 tapers are available.
     """
-    if not 0.0 < alpha < 1.0:
-        raise ValueError(f"alpha must be in (0, 1), got {alpha}.")
+    _validate_alpha(alpha)
     if signal_x.shape != signal_y.shape:
         raise ValueError(
             "signal_x and signal_y must have identical shape, got "

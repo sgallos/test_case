@@ -18,7 +18,7 @@ from mfdb.core import (
 )
 
 
-class TestMultitaperEigenspectra:
+class TestMultitaperEigencoefficients:
     def test_shape_1d_input(self, ar6_signal: np.ndarray) -> None:
         freqs, eigencoeffs = multitaper_eigencoefficients(ar6_signal, fs=1.0)
         assert freqs.shape == (513,)
@@ -65,7 +65,7 @@ class TestCrossSpectralMatrix:
         _, eigencoeffs = multitaper_eigencoefficients(np.stack([x, y]), fs=1.0)
         csm = cross_spectral_matrix(eigencoeffs)
         diag = np.diagonal(csm, axis1=-2, axis2=-1)
-        assert np.all(np.imag(diag) == 0) or np.allclose(np.imag(diag), 0, atol=1e-12)
+        np.testing.assert_allclose(np.imag(diag), 0, atol=1e-12)
         assert np.all(np.real(diag) >= 0)
 
     def test_positive_semidefinite(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
