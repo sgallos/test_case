@@ -43,12 +43,15 @@ JAX backend) without forcing a runtime dependency on JAX.
 
 __all__ = [
     "CoherencyResult",
+    "CrossSpectrumResult",
     "MFDBResult",
     "bootstrap_eigencoefficients",
     "cross_spectral_matrix",
+    "cross_spectrum_confidence_ellipse",
     "matrix_fractional_power",
     "mfdb_coherence",
     "mfdb_coherency",
+    "mfdb_cross_spectrum",
     "mfdb_spectrum",
     "multitaper_eigencoefficients",
     "phase_confidence_band",
@@ -99,6 +102,31 @@ class MFDBResult(Generic[ArrayT]):
     ci_upper: ArrayT
     alpha: float
     bootstrap_samples: ArrayT | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CrossSpectrumResult(Generic[ArrayT]):
+    r"""Complex cross-spectrum point estimate and bootstrap distribution.
+
+    Parameters
+    ----------
+    frequencies : ArrayT
+        Frequencies at which the cross-spectrum is evaluated. Shape
+        ``(n_frequencies,)``.
+    cross_spectrum : ArrayT
+        Complex cross-spectrum point estimate
+        :math:`\hat{S}_{xy}(f)`. Shape ``(n_frequencies,)``.
+    bootstrap_samples : ArrayT or None
+        Complex bootstrap replicates. Shape
+        ``(n_iterations, n_frequencies)``. ``None`` if not retained.
+    alpha : float
+        Significance level carried for downstream confidence-region helpers.
+    """
+
+    frequencies: ArrayT
+    cross_spectrum: ArrayT
+    bootstrap_samples: ArrayT | None
+    alpha: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -660,6 +688,143 @@ def mfdb_coherency(
         alpha,
         return_samples,
     )
+
+
+def mfdb_cross_spectrum(
+    signal_x: NDArray[np.floating],
+    signal_y: NDArray[np.floating],
+    *,
+    fs: float,
+    n_iterations: int = 1000,
+    alpha: float = 0.05,
+    time_half_bandwidth: float = 4.0,
+    n_tapers: int | None = None,
+    rng: np.random.Generator | int | None = None,
+    return_samples: bool = False,
+) -> CrossSpectrumResult:
+    r"""Estimate the complex cross-spectrum :math:`S_{xy}(f)` with bivariate MFDB samples.
+
+    Returns the cross-spectrum point estimate and (optionally) the full
+    complex bootstrap distribution. Unlike :func:`mfdb_coherency`, the
+    result is not normalised by the auto-spectra, so it carries units of
+    power and can be used to build confidence regions in the complex plane
+    directly.
+
+    Parameters
+    ----------
+    signal_x, signal_y : NDArray[np.floating]
+        Aligned real-valued time series of identical length. Shape ``(n_time,)``.
+    fs : float
+        Sampling rate in Hz.
+    n_iterations : int, optional
+        Number of bootstrap replicates. Default 1000.
+    alpha : float, optional
+        Significance level carried on the result for downstream helpers.
+        Default ``0.05``.
+    time_half_bandwidth : float, optional
+        Time-half-bandwidth product. Default ``4.0``.
+    n_tapers : int, optional
+        Number of DPSS tapers; defaults to ``int(2 * time_half_bandwidth) - 1``.
+    rng : numpy.random.Generator, int, or None, optional
+        Random source. ``int`` is interpreted as a seed.
+    return_samples : bool, optional
+        If True, retain the full complex bootstrap distribution in the result.
+
+    Returns
+    -------
+    CrossSpectrumResult
+        Complex cross-spectrum point estimate and (optionally) bootstrap
+        replicates of shape ``(n_iterations, n_frequencies)``.
+
+    Raises
+    ------
+    ValueError
+        If the two signals do not have identical shape.
+    """
+    _validate_alpha(alpha)
+    frequencies, csm, csm_boot = _bivariate_mfdb_bootstrap(
+        signal_x,
+        signal_y,
+        fs=fs,
+        n_iterations=n_iterations,
+        time_half_bandwidth=time_half_bandwidth,
+        n_tapers=n_tapers,
+        rng=rng,
+    )
+    return CrossSpectrumResult(
+        frequencies=frequencies,
+        cross_spectrum=csm[..., 0, 1],
+        bootstrap_samples=csm_boot[..., 0, 1] if return_samples else None,
+        alpha=alpha,
+    )
+
+
+def cross_spectrum_confidence_ellipse(
+    result: CrossSpectrumResult,
+    freq_idx: int,
+    *,
+    alpha: float | None = None,
+) -> tuple[NDArray[np.floating], NDArray[np.floating], float]:
+    r"""Semiparametric confidence ellipse for the cross-spectrum at one frequency.
+
+    The ellipse is centred at the point estimate and sized so that the
+    empirical :math:`(1 - \alpha)` fraction of bootstrap replicates lie within
+    it. Its shape comes from the sample covariance of the bootstrap (Re, Im)
+    pairs; its size from the empirical Mahalanobis critical value at the
+    requested level. This is distribution-free in the size while still
+    capturing the elliptical structure of the bootstrap cloud.
+
+    Parameters
+    ----------
+    result : CrossSpectrumResult
+        Output of :func:`mfdb_cross_spectrum` with ``return_samples=True``.
+    freq_idx : int
+        Index into ``result.frequencies`` selecting the frequency of interest.
+    alpha : float, optional
+        Significance level. Defaults to ``result.alpha``.
+
+    Returns
+    -------
+    center : NDArray[np.floating]
+        Point estimate as ``(Re, Im)``. Shape ``(2,)``.
+    cov : NDArray[np.floating]
+        Bootstrap sample covariance of ``(Re, Im)``. Shape ``(2, 2)``.
+    radius : float
+        Empirical Mahalanobis critical value at level :math:`1 - \alpha`.
+        The ellipse boundary satisfies
+        :math:`(x - c)^{\top} \Sigma^{-1} (x - c) = r^2`.
+
+    Raises
+    ------
+    ValueError
+        If ``result.bootstrap_samples`` is ``None``, ``alpha`` is invalid,
+        or ``freq_idx`` is out of range.
+    """
+    if result.bootstrap_samples is None:
+        raise ValueError(
+            "cross_spectrum_confidence_ellipse requires bootstrap_samples; call "
+            "mfdb_cross_spectrum with return_samples=True."
+        )
+    if alpha is None:
+        alpha = result.alpha
+    _validate_alpha(alpha)
+    n_freq = result.frequencies.shape[0]
+    if not (0 <= freq_idx < n_freq):
+        raise ValueError(f"freq_idx must be in [0, {n_freq}), got {freq_idx}.")
+
+    point = result.cross_spectrum[freq_idx]
+    center = np.array([np.real(point), np.imag(point)])
+
+    samples = result.bootstrap_samples[:, freq_idx]
+    ri = np.stack([np.real(samples), np.imag(samples)], axis=1)  # (n_iter, 2)
+    cov = np.cov(ri, rowvar=False)
+
+    cov_inv = np.linalg.inv(cov + np.eye(2) * _EIGENVALUE_FLOOR)
+    delta = ri - center[np.newaxis, :]
+    mahal_sq = np.sum((delta @ cov_inv) * delta, axis=1)
+    radius = float(np.sqrt(np.percentile(mahal_sq, 100.0 * (1.0 - alpha))))
+
+    return center, cov, radius
 
 
 def phase_confidence_band(

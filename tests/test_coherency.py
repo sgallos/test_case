@@ -1,4 +1,4 @@
-"""Tests for the complex-coherency API and circular phase confidence band."""
+"""Tests for the complex-coherency API, cross-spectrum bootstrap, and circular phase confidence band."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from mfdb.core import (
     CoherencyResult,
     mfdb_coherence,
     mfdb_coherency,
+    mfdb_cross_spectrum,
     phase_confidence_band,
 )
 
@@ -242,3 +243,76 @@ class TestPhaseConfidenceBand:
         )
         with pytest.raises(ValueError, match="second dimension"):
             phase_confidence_band(bad_samples_freq)
+
+
+class TestMfdbCrossSpectrum:
+    def test_returns_complex_point_estimate(
+        self, var1_signals: tuple[np.ndarray, np.ndarray]
+    ) -> None:
+        x, y = var1_signals
+        result = mfdb_cross_spectrum(x, y, **_DEFAULT_KWARGS)
+        assert result.cross_spectrum.dtype.kind == "c"
+        assert result.cross_spectrum.shape == result.frequencies.shape
+        assert result.frequencies.ndim == 1
+
+    def test_bootstrap_sample_shape(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
+        x, y = var1_signals
+        result = mfdb_cross_spectrum(x, y, return_samples=True, **_DEFAULT_KWARGS)
+        assert result.bootstrap_samples is not None
+        n_freq = result.frequencies.shape[0]
+        assert result.bootstrap_samples.shape == (200, n_freq)
+        assert result.bootstrap_samples.dtype.kind == "c"
+
+    def test_bootstrap_samples_dropped_by_default(
+        self, var1_signals: tuple[np.ndarray, np.ndarray]
+    ) -> None:
+        x, y = var1_signals
+        result = mfdb_cross_spectrum(x, y, **_DEFAULT_KWARGS)
+        assert result.bootstrap_samples is None
+
+    def test_seed_reproducibility(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
+        x, y = var1_signals
+        a = mfdb_cross_spectrum(x, y, return_samples=True, **_DEFAULT_KWARGS)
+        b = mfdb_cross_spectrum(x, y, return_samples=True, **_DEFAULT_KWARGS)
+        np.testing.assert_array_equal(a.cross_spectrum, b.cross_spectrum)
+        np.testing.assert_array_equal(a.bootstrap_samples, b.bootstrap_samples)
+
+    def test_phase_matches_coherency(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
+        # S_xy and C_xy differ only by a real positive divisor, so their phases must agree.
+        x, y = var1_signals
+        xs = mfdb_cross_spectrum(x, y, **_DEFAULT_KWARGS)
+        coh = mfdb_coherency(x, y, **_DEFAULT_KWARGS)
+        np.testing.assert_allclose(
+            np.angle(xs.cross_spectrum),
+            np.angle(coh.coherency),
+            atol=1e-10,
+        )
+
+    def test_bootstrap_phase_matches_coherency(
+        self, var1_signals: tuple[np.ndarray, np.ndarray]
+    ) -> None:
+        x, y = var1_signals
+        kwargs = {"fs": 1.0, "n_iterations": 200, "rng": 42, "return_samples": True}
+        xs = mfdb_cross_spectrum(x, y, **kwargs)
+        coh = mfdb_coherency(x, y, **kwargs)
+        np.testing.assert_allclose(
+            np.angle(xs.bootstrap_samples),
+            np.angle(coh.bootstrap_samples),
+            atol=1e-10,
+        )
+
+    def test_shape_mismatch_raises(self) -> None:
+        with pytest.raises(ValueError, match="identical shape"):
+            mfdb_cross_spectrum(np.zeros(128), np.zeros(64), fs=1.0)
+
+    def test_invalid_alpha_raises(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
+        x, y = var1_signals
+        with pytest.raises(ValueError, match="alpha"):
+            mfdb_cross_spectrum(x, y, fs=1.0, alpha=1.5)
+
+    def test_invalid_n_iterations_raises(
+        self, var1_signals: tuple[np.ndarray, np.ndarray]
+    ) -> None:
+        x, y = var1_signals
+        with pytest.raises(ValueError, match="n_iterations"):
+            mfdb_cross_spectrum(x, y, fs=1.0, n_iterations=0)
