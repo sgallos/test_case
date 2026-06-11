@@ -563,39 +563,23 @@ def mfdb_coherence(
     ValueError
         If the two signals do not have identical shape.
     """
-    _validate_n_iterations(n_iterations)
     _validate_alpha(alpha)
-    if signal_x.shape != signal_y.shape:
-        raise ValueError(
-            "signal_x and signal_y must have identical shape, got "
-            f"{signal_x.shape} and {signal_y.shape}."
-        )
-
-    generator = _as_generator(rng)
-    signals = np.stack([signal_x, signal_y], axis=0)
-    frequencies, eigencoeffs = multitaper_eigencoefficients(
-        signals,
+    frequencies, csm, csm_boot = _bivariate_mfdb_bootstrap(
+        signal_x,
+        signal_y,
         fs=fs,
+        n_iterations=n_iterations,
         time_half_bandwidth=time_half_bandwidth,
         n_tapers=n_tapers,
+        rng=rng,
     )
-
-    csm = cross_spectral_matrix(eigencoeffs)  # (n_frequencies, 2, 2)
-    csm_inv_sqrt = matrix_fractional_power(csm, power=-0.5)
-    csm_sqrt = matrix_fractional_power(csm, power=0.5)
-
-    point_estimate = _coherence_from_csm(csm)
-
-    residuals = whiten_eigencoefficients(eigencoeffs, csm_inv_sqrt)
-    std_residuals = standardize_residuals(residuals)
-
-    bootstrap_eigencoeffs = bootstrap_eigencoefficients(
-        generator, std_residuals, csm_sqrt, n_iterations
+    return _summarize(
+        frequencies,
+        _coherence_from_csm(csm),
+        _coherence_from_csm(csm_boot),
+        alpha,
+        return_samples,
     )
-    csm_boot = _bootstrap_csm(bootstrap_eigencoeffs)
-    samples = _coherence_from_csm(csm_boot)
-
-    return _summarize(frequencies, point_estimate, samples, alpha, return_samples)
 
 
 def mfdb_coherency(
@@ -659,39 +643,23 @@ def mfdb_coherency(
     sampling rate :math:`f_s`, the analytic phase is
     :math:`\arg C_{xy}(f) = +2\pi f L / f_s`.
     """
-    _validate_n_iterations(n_iterations)
     _validate_alpha(alpha)
-    if signal_x.shape != signal_y.shape:
-        raise ValueError(
-            "signal_x and signal_y must have identical shape, got "
-            f"{signal_x.shape} and {signal_y.shape}."
-        )
-
-    generator = _as_generator(rng)
-    signals = np.stack([signal_x, signal_y], axis=0)
-    frequencies, eigencoeffs = multitaper_eigencoefficients(
-        signals,
+    frequencies, csm, csm_boot = _bivariate_mfdb_bootstrap(
+        signal_x,
+        signal_y,
         fs=fs,
+        n_iterations=n_iterations,
         time_half_bandwidth=time_half_bandwidth,
         n_tapers=n_tapers,
+        rng=rng,
     )
-
-    csm = cross_spectral_matrix(eigencoeffs)
-    csm_inv_sqrt = matrix_fractional_power(csm, power=-0.5)
-    csm_sqrt = matrix_fractional_power(csm, power=0.5)
-
-    coherency = _coherency_from_csm(csm)
-
-    residuals = whiten_eigencoefficients(eigencoeffs, csm_inv_sqrt)
-    std_residuals = standardize_residuals(residuals)
-
-    bootstrap_eigencoeffs = bootstrap_eigencoefficients(
-        generator, std_residuals, csm_sqrt, n_iterations
+    return _summarize_coherency(
+        frequencies,
+        _coherency_from_csm(csm),
+        _coherency_from_csm(csm_boot),
+        alpha,
+        return_samples,
     )
-    csm_boot = _bootstrap_csm(bootstrap_eigencoeffs)
-    samples = _coherency_from_csm(csm_boot)  # (n_iterations, n_frequencies), complex
-
-    return _summarize_coherency(frequencies, coherency, samples, alpha, return_samples)
 
 
 def phase_confidence_band(
@@ -790,6 +758,57 @@ def phase_confidence_band(
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
+
+def _bivariate_mfdb_bootstrap(
+    signal_x: NDArray[np.floating],
+    signal_y: NDArray[np.floating],
+    *,
+    fs: float,
+    n_iterations: int,
+    time_half_bandwidth: float,
+    n_tapers: int | None,
+    rng: np.random.Generator | int | None,
+) -> tuple[NDArray[np.floating], NDArray[np.complexfloating], NDArray[np.complexfloating]]:
+    """Run the shared bivariate MFDB pipeline and return bootstrap CSMs.
+
+    Returns
+    -------
+    frequencies : NDArray[np.floating]
+        Shape ``(n_frequencies,)``.
+    csm : NDArray[np.complexfloating]
+        Cross-spectral matrix from observed data. Shape ``(n_frequencies, 2, 2)``.
+    csm_boot : NDArray[np.complexfloating]
+        Bootstrap cross-spectral matrices. Shape ``(n_iterations, n_frequencies, 2, 2)``.
+
+    Raises
+    ------
+    ValueError
+        If the two signals do not have identical shape or ``n_iterations < 1``.
+    """
+    _validate_n_iterations(n_iterations)
+    if signal_x.shape != signal_y.shape:
+        raise ValueError(
+            "signal_x and signal_y must have identical shape, got "
+            f"{signal_x.shape} and {signal_y.shape}."
+        )
+    generator = _as_generator(rng)
+    signals = np.stack([signal_x, signal_y], axis=0)
+    frequencies, eigencoeffs = multitaper_eigencoefficients(
+        signals,
+        fs=fs,
+        time_half_bandwidth=time_half_bandwidth,
+        n_tapers=n_tapers,
+    )
+    csm = cross_spectral_matrix(eigencoeffs)
+    csm_inv_sqrt = matrix_fractional_power(csm, power=-0.5)
+    csm_sqrt = matrix_fractional_power(csm, power=0.5)
+    residuals = whiten_eigencoefficients(eigencoeffs, csm_inv_sqrt)
+    std_residuals = standardize_residuals(residuals)
+    bootstrap_eigencoeffs = bootstrap_eigencoefficients(
+        generator, std_residuals, csm_sqrt, n_iterations
+    )
+    return frequencies, csm, _bootstrap_csm(bootstrap_eigencoeffs)
 
 
 def _validate_n_iterations(n_iterations: int) -> None:
