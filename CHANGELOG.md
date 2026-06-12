@@ -9,6 +9,26 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ### Added
 
+- **Phase-corrected bootstrap CI** for magnitude-squared coherence: projects each
+  bootstrap cross-spectrum onto the direction of the point estimate before computing
+  a signed coherence, eliminating the positive bias at near-null coherence.
+  Enabled via `mfdb_coherence(..., phase_correction=True)` (default `False` to
+  preserve existing behaviour).
+- **`mfdb_coherency`** (`CoherencyResult`) — bootstrap CI on the complex coherency
+  (preserving phase), with a circular `phase_confidence_band` helper.
+- **`mfdb_cross_spectrum`** (`CrossSpectrumResult`) — bootstrap confidence ellipse
+  on the complex cross-spectrum `S_xy(f)` via `cross_spectrum_confidence_ellipse`.
+- **`jackknife_coherence`** — delete-one-taper jackknife CI for magnitude-squared
+  coherence (Fisher-z transform on the coherence magnitude; requires ≥ 3 tapers).
+- **`fisher_z_coherence`** — asymptotic closed-form Fisher-z CI; no resampling,
+  useful as a fast baseline.
+- **`coherence_null_threshold`** and **`fisher_z_coherence_interval`** in the new
+  `mfdb.coherence_baselines` module — classical reference formulas for benchmarking.
+- Figure 1 redesigned: three "before correction" and three "after correction"
+  bootstrap coherence distribution panels flank the complex cross-spectrum row;
+  zoom insets show near-zero null-band behaviour. Figure data is cached to
+  `paper/data/figure01_data.npz` so design iteration does not require rerunning
+  the coverage simulation.
 - Generic `MFDBResult` dataclass shared between NumPy and JAX backends.
 - **Three-rhythm bivariate simulation** (`generate_three_rhythm_bivariate`,
   `three_rhythm_marginal_spectrum`, `three_rhythm_coherence`,

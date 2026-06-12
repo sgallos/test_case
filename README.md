@@ -68,20 +68,37 @@ For a single-peak common-oscillator alternative, see
 
 ```python
 from mfdb import (
-    MFDBResult,                    # frozen dataclass: frequencies, point_estimate, CIs
-    mfdb_coherence,                # bivariate magnitude-squared coherence + CI
-    mfdb_spectrum,                 # univariate spectrum + CI
-    multitaper_eigenspectra,       # tapered Fourier transforms via DPSS
-    cross_spectral_matrix,         # CSM from eigenspectra
-    matrix_fractional_power,       # Hermitian matrix root via eigendecomposition
-    whiten_eigenspectra,           # apply S^{-1/2}
-    standardize_residuals,         # zero-mean unit-variance pooling
-    bootstrap_eigenspectra,        # resample + recolour
-    jackknife_spectrum,            # multitaper jackknife on log-spectrum (baseline)
+    # Results
+    MFDBResult,                       # frozen dataclass: frequencies, point_estimate, CIs
+    CoherencyResult,                  # complex coherency + bootstrap samples
+    CrossSpectrumResult,              # complex cross-spectrum + ellipse params
+
+    # High-level estimators
+    mfdb_coherence,                   # magnitude-squared coherence + bootstrap CI
+    mfdb_coherency,                   # complex coherency + phase confidence band
+    mfdb_cross_spectrum,              # complex cross-spectrum + confidence ellipse
+    mfdb_spectrum,                    # univariate spectrum + bootstrap CI
+
+    # Classical baselines
+    jackknife_spectrum,               # delete-one-taper jackknife on log-spectrum
+    jackknife_coherence,              # delete-one-taper jackknife on coherence
+    fisher_z_coherence,               # asymptotic Fisher-z CI on coherence
+    coherence_null_threshold,         # Carter (1987) null threshold
+    fisher_z_coherence_interval,      # Fisher-z interval from a coherence array
+
+    # Building blocks
+    multitaper_eigencoefficients,     # tapered Fourier transforms via DPSS
+    cross_spectral_matrix,            # CSM from eigencoefficients
+    matrix_fractional_power,          # Hermitian matrix root via eigendecomposition
+    whiten_eigencoefficients,         # apply S^{-1/2}
+    standardize_residuals,            # zero-mean unit-variance pooling
+    bootstrap_eigencoefficients,      # resample + recolour
+    cross_spectrum_confidence_ellipse, # analytic ellipse for S_xy(f)
+    phase_confidence_band,            # circular CI on the complex coherency phase
 )
-from mfdb import jax_backend       # optional JAX mirror, requires `mfdb[jax]`
-from mfdb import simulation        # AR(p), VAR(1), and theoretical spectra
-from mfdb import plotting          # IEEE-style matplotlib helpers
+from mfdb import jax_backend          # optional JAX mirror, requires `mfdb[jax]`
+from mfdb import simulation           # AR(p), VAR(1), three-rhythm bivariate, analytic spectra
+from mfdb import plotting             # IEEE-style matplotlib helpers
 ```
 
 ## Repository layout

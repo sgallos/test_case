@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from mfdb.core import mfdb_coherence
-from mfdb.jackknife import jackknife_coherence, jackknife_spectrum
+from mfdb.jackknife import fisher_z_coherence, jackknife_coherence, jackknife_spectrum
 
 
 def test_jackknife_shapes(ar6_signal: np.ndarray) -> None:
@@ -132,3 +132,60 @@ class TestJackknifeCoherence:
         x, y = var1_signals
         res = jackknife_coherence(x, y, fs=1.0)
         assert res.bootstrap_samples is None
+
+
+class TestFisherZCoherence:
+    def test_shapes(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
+        x, y = var1_signals
+        res = fisher_z_coherence(x, y, fs=1.0)
+        assert res.frequencies.shape == res.point_estimate.shape
+        assert res.frequencies.shape == res.ci_lower.shape == res.ci_upper.shape
+
+    def test_values_in_unit_interval(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
+        x, y = var1_signals
+        res = fisher_z_coherence(x, y, fs=1.0)
+        assert (res.point_estimate >= 0.0).all()
+        assert (res.point_estimate <= 1.0).all()
+        assert (res.ci_lower >= 0.0).all()
+        assert (res.ci_upper <= 1.0).all()
+
+    def test_ci_ordered(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
+        x, y = var1_signals
+        res = fisher_z_coherence(x, y, fs=1.0)
+        assert (res.ci_lower <= res.ci_upper).all()
+
+    def test_point_in_ci(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
+        x, y = var1_signals
+        res = fisher_z_coherence(x, y, fs=1.0)
+        assert (res.ci_lower <= res.point_estimate).all()
+        assert (res.point_estimate <= res.ci_upper).all()
+
+    def test_alpha_widens_ci(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
+        x, y = var1_signals
+        narrow = fisher_z_coherence(x, y, fs=1.0, alpha=0.5)
+        wide = fisher_z_coherence(x, y, fs=1.0, alpha=0.05)
+        assert (wide.ci_upper - wide.ci_lower >= narrow.ci_upper - narrow.ci_lower).all()
+
+    def test_shape_mismatch_raises(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
+        x, y = var1_signals
+        with pytest.raises(ValueError, match="identical shape"):
+            fisher_z_coherence(x, y[:-1], fs=1.0)
+
+    def test_invalid_alpha_raises(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
+        x, y = var1_signals
+        with pytest.raises(ValueError, match="alpha must be in"):
+            fisher_z_coherence(x, y, fs=1.0, alpha=-0.1)
+
+    def test_no_bootstrap_samples(self, var1_signals: tuple[np.ndarray, np.ndarray]) -> None:
+        x, y = var1_signals
+        res = fisher_z_coherence(x, y, fs=1.0)
+        assert res.bootstrap_samples is None
+
+    def test_agrees_with_jackknife_point_estimate(
+        self, var1_signals: tuple[np.ndarray, np.ndarray]
+    ) -> None:
+        """Both methods share the same multitaper estimator for coherence."""
+        x, y = var1_signals
+        jk = jackknife_coherence(x, y, fs=1.0)
+        fz = fisher_z_coherence(x, y, fs=1.0)
+        np.testing.assert_allclose(jk.point_estimate, fz.point_estimate, rtol=1e-10)

@@ -23,14 +23,16 @@ from __future__ import annotations
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.stats import t
+from scipy.stats import norm, t
 
-from .core import MFDBResult, _coherence_from_csm, multitaper_eigencoefficients
+from .core import MFDBResult, _coherence_from_csm, _validate_alpha, multitaper_eigencoefficients
 
-__all__ = ["jackknife_coherence", "jackknife_spectrum"]
+__all__ = ["fisher_z_coherence", "jackknife_coherence", "jackknife_spectrum"]
 
 _SPECTRUM_FLOOR: float = 1e-30
-"""Floor applied before taking the logarithm to guard against zero power."""
+"""Floor applied to power before taking the logarithm to guard against zero."""
+_COHERENCE_CEIL: float = 1.0 - 1e-10
+"""Ceiling applied to coherence before arctanh to guard against atanh(1) = inf."""
 
 
 def jackknife_spectrum(
@@ -70,8 +72,7 @@ def jackknife_spectrum(
         jackknife confidence interval at each frequency. The
         ``bootstrap_samples`` field is unused (set to ``None``).
     """
-    if not 0.0 < alpha < 1.0:
-        raise ValueError(f"alpha must be in the open interval (0, 1), got {alpha}.")
+    _validate_alpha(alpha)
 
     frequencies, eigencoeffs = multitaper_eigencoefficients(
         signal,
@@ -179,8 +180,7 @@ def jackknife_coherence(
     - Near coherence ``0`` or ``1``, clipping inside ``arctanh`` is
       numerical stabilization, not a modeling assumption.
     """
-    if not 0.0 < alpha < 1.0:
-        raise ValueError(f"alpha must be in the open interval (0, 1), got {alpha}.")
+    _validate_alpha(alpha)
     if signal_x.shape != signal_y.shape:
         raise ValueError(
             "signal_x and signal_y must have identical shape, got "
@@ -231,6 +231,89 @@ def jackknife_coherence(
     # squaring tanh, so clamp on each side to pin lower <= point <= upper.
     ci_lower = np.minimum(ci_lower, point_estimate)
     ci_upper = np.maximum(ci_upper, point_estimate)
+
+    return MFDBResult(
+        frequencies=frequencies,
+        point_estimate=point_estimate,
+        ci_lower=ci_lower,
+        ci_upper=ci_upper,
+        alpha=alpha,
+        bootstrap_samples=None,
+    )
+
+
+def fisher_z_coherence(
+    signal_x: NDArray[np.floating],
+    signal_y: NDArray[np.floating],
+    *,
+    fs: float,
+    alpha: float = 0.05,
+    time_half_bandwidth: float = 4.0,
+    n_tapers: int | None = None,
+) -> MFDBResult:
+    r"""Estimate magnitude-squared coherence with asymptotic Fisher-z CIs.
+
+    Under the circular Gaussian assumption, :math:`\operatorname{atanh}(|C|)
+    \approx \mathcal{N}\!\left(\operatorname{atanh}(|C_0|),\,
+    \tfrac{1}{2M-2}\right)` (Thomson & Chave 1991), giving a closed-form
+    CI that requires no resampling.
+
+    Parameters
+    ----------
+    signal_x, signal_y : NDArray[np.floating]
+        Aligned real-valued time series of identical length. Shape ``(n_time,)``.
+    fs : float
+        Sampling rate in Hz.
+    alpha : float, optional
+        Significance level. Default ``0.05`` (95% CI).
+    time_half_bandwidth : float, optional
+        Time-half-bandwidth product. Default ``4.0``.
+    n_tapers : int, optional
+        Number of DPSS tapers; defaults to ``int(2 * time_half_bandwidth) - 1``.
+
+    Returns
+    -------
+    MFDBResult
+        Coherence point estimate and Fisher-z CI. ``bootstrap_samples`` is
+        ``None``.
+
+    Raises
+    ------
+    ValueError
+        If the signals differ in shape, ``alpha`` is out of range, or fewer
+        than 2 tapers are available.
+    """
+    _validate_alpha(alpha)
+    if signal_x.shape != signal_y.shape:
+        raise ValueError(
+            "signal_x and signal_y must have identical shape, got "
+            f"{signal_x.shape} and {signal_y.shape}."
+        )
+
+    signals = np.stack([signal_x, signal_y], axis=0)
+    frequencies, eigencoeffs = multitaper_eigencoefficients(
+        signals, fs=fs, time_half_bandwidth=time_half_bandwidth, n_tapers=n_tapers
+    )
+    jx = eigencoeffs[0]
+    jy = eigencoeffs[1]
+    n_tapers_used = jx.shape[0]
+
+    if n_tapers_used < 2:
+        raise ValueError(f"Fisher-z CI requires at least 2 tapers, got {n_tapers_used}.")
+
+    s_xx_sum = np.sum(np.abs(jx) ** 2, axis=0)
+    s_yy_sum = np.sum(np.abs(jy) ** 2, axis=0)
+    s_xy_sum = np.sum(jx * np.conj(jy), axis=0)
+    point_estimate = np.clip(
+        np.abs(s_xy_sum) ** 2 / np.maximum(s_xx_sum * s_yy_sum, _SPECTRUM_FLOOR), 0.0, 1.0
+    )
+
+    z_point = np.arctanh(np.sqrt(np.minimum(point_estimate, _COHERENCE_CEIL)))
+    z_se = 1.0 / np.sqrt(2.0 * n_tapers_used - 2.0)
+    z_quantile = float(norm.ppf(1.0 - alpha / 2.0))
+
+    ci_lower = np.clip(np.tanh(z_point - z_quantile * z_se), 0.0, 1.0) ** 2
+    ci_upper = np.clip(np.tanh(z_point + z_quantile * z_se), 0.0, 1.0) ** 2
 
     return MFDBResult(
         frequencies=frequencies,
