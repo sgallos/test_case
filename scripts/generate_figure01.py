@@ -109,16 +109,22 @@ def _run_coverage_analysis(
     for i in range(N_REALIZATIONS_FOR_COVERAGE):
         seed = COVERAGE_BASE_SEED + i
         xi, yi = _simulate_pair(seed, band_variances=band_variances)
+        # Equivalent to mfdb_coherence(xi, yi, ...) but called once to share
+        # csm_boot between the naive and corrected CIs.
         _, csm_i, csm_boot_i = _bivariate_mfdb_bootstrap(xi, yi, rng=seed, **bv_kwargs)
 
+        # Naive CI: mfdb_coherence(..., phase_correction=False)
         coh_boot_i = _coherence_from_csm(csm_boot_i)
         ci_lo_i = np.percentile(coh_boot_i, 100.0 * ALPHA / 2.0, axis=0)
         ci_hi_i = np.percentile(coh_boot_i, 100.0 * (1.0 - ALPHA / 2.0), axis=0)
+
+        # Corrected CI: mfdb_coherence(..., phase_correction=True)
         ci_lo_c, ci_hi_c = _coherence_ci_signed(csm_i, csm_boot_i, ALPHA)
 
         covered_naive[i] = (ci_lo_i <= truth) & (truth <= ci_hi_i)
         covered_corrected[i] = (ci_lo_c <= truth) & (truth <= ci_hi_c)
 
+        # Jackknife CI: jackknife_coherence(xi, yi, ...)
         res_jk_i = jackknife_coherence(xi, yi, **jk_kwargs)
         covered_jk[i] = (res_jk_i.ci_lower <= truth) & (truth <= res_jk_i.ci_upper)
 
@@ -142,18 +148,21 @@ def _compute_data(
     jk_kwargs = {"fs": FS, "alpha": ALPHA, "time_half_bandwidth": TIME_HALF_BANDWIDTH}
 
     # --- Display realization: single bootstrap run ---
+    # Equivalent to mfdb_coherence(x, y, ...) but called once so csm_boot is
+    # shared between the naive CI, corrected CI, and cross-spectrum panels.
     x, y = _simulate_pair(DISPLAY_REALIZATION_SEED, band_variances=band_variances)
     freqs, csm, csm_boot = _bivariate_mfdb_bootstrap(
         x, y, rng=DISPLAY_REALIZATION_SEED, **bv_kwargs
     )
 
-    # Point estimate and naive CI
+    # Point estimate and naive CI: mfdb_coherence(..., phase_correction=False)
     point_est = _coherence_from_csm(csm)  # (n_freq,)
     coh_boot = _coherence_from_csm(csm_boot)  # (n_iter, n_freq)
     ci_lo_naive = np.percentile(coh_boot, 100.0 * ALPHA / 2.0, axis=0)
     ci_hi_naive = np.percentile(coh_boot, 100.0 * (1.0 - ALPHA / 2.0), axis=0)
 
-    # Signed-projection (corrected) bootstrap distribution
+    # Signed-projection (corrected) CI and distribution: mfdb_coherence(..., phase_correction=True)
+    # q_boot is also needed for the distribution histograms, which mfdb_coherence does not expose.
     s_xy_hat = csm[:, 0, 1]
     hat_unit = s_xy_hat / np.maximum(np.abs(s_xy_hat), _EIGENVALUE_FLOOR)
     p_boot = np.real(csm_boot[:, :, 0, 1] * np.conj(hat_unit))  # (n_iter, n_freq)
@@ -414,8 +423,8 @@ def _plot_coverage_panel(
     )
     ax.axhline(1.0 - ALPHA, color=OKABE_ITO["black"], linestyle="--", linewidth=0.6)
     ax.set_xlim(*XLIM_HZ)
-    ax.set_ylim(0.5, 1.0)
-    ax.set_yticks([0.5, 0.75, 0.95])
+    ax.set_ylim(0.0, 1.0)
+    ax.set_yticks([0.0, 0.25, 0.5, 0.75, 0.95])
     ax.set_xticks(np.linspace(XLIM_HZ[0], XLIM_HZ[1], 4))
     ax.set_ylabel("Coverage")
     if show_xlabel:
@@ -585,9 +594,9 @@ def main(force_recompute: bool = False) -> None:
     ]
     fig, axes = plt.subplot_mosaic(
         mosaic,
-        figsize=(7.0, 12.5),
+        figsize=(7.0, 9.0),
         height_ratios=[2.2, 1.0, 1.2, 2.8, 1.2, 2.2, 1.0],
-        gridspec_kw={"hspace": 0.45, "wspace": 0.30},
+        gridspec_kw={"hspace": 0.65, "wspace": 0.30},
     )
 
     # (a) Naive coherence
@@ -603,7 +612,7 @@ def main(force_recompute: bool = False) -> None:
         label_prefix="Naive",
         show_legend=True,
     )
-    axes["a"].set_title("(a) Naive MFDB coherence CI", fontsize=8, loc="left")
+    axes["a"].set_title("(a) Naive coherence CI", fontsize=8, loc="left")
 
     # (b) Naive coverage
     _plot_coverage_panel(
@@ -715,11 +724,33 @@ def main(force_recompute: bool = False) -> None:
         )
         all_im = np.concatenate([np.imag(sxy_samples), ey_b, ey_j, ey_a, [0.0, center_b[1], 0.0]])
         lim = max(np.abs(all_re).max(), np.abs(all_im).max()) * 1.08
+
+        # Projection direction: the line bootstrap samples are projected onto for the corrected CI
+        s_xy_peak = complex(csm_peaks[i, 0, 1])
+        if np.abs(s_xy_peak) > _EIGENVALUE_FLOOR:
+            hat = s_xy_peak / np.abs(s_xy_peak)
+            dx, dy = float(np.real(hat)), float(np.imag(hat))
+            ax.plot(
+                [-lim * dx, lim * dx],
+                [-lim * dy, lim * dy],
+                color=OKABE_ITO["blue"],
+                linewidth=0.5,
+                linestyle="--",
+                zorder=0,
+            )
+
         ax.set_xlim(-lim, lim)
         ax.set_ylim(-lim, lim)
         ax.set_aspect("equal")
 
-    ax_c[0].legend(frameon=False, fontsize=6, loc="upper left")
+    ax_c[0].legend(
+        frameon=False,
+        fontsize=5,
+        loc="lower left",
+        handlelength=1.2,
+        handletextpad=0.4,
+        labelspacing=0.2,
+    )
     ax_c[0].set_title("(c) Bootstrap cross-spectrum $S_{xy}(f)$", fontsize=8, loc="left")
 
     # (post) Bootstrap coherence distributions after correction
@@ -758,7 +789,7 @@ def main(force_recompute: bool = False) -> None:
         label_prefix="Corrected",
         show_legend=False,
     )
-    axes["d"].set_title("(d) Phase-corrected MFDB coherence CI", fontsize=8, loc="left")
+    axes["d"].set_title("(d) Corrected coherence CI", fontsize=8, loc="left")
 
     # (e) Corrected coverage
     _plot_coverage_panel(
