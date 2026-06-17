@@ -743,7 +743,14 @@ def main(force_recompute: bool = False) -> None:
         ax.set_ylim(-lim, lim)
         ax.set_aspect("equal")
 
-    ax_c[0].legend(frameon=False, fontsize=5, loc="lower left", handlelength=1.2, handletextpad=0.4, labelspacing=0.2)
+    ax_c[0].legend(
+        frameon=False,
+        fontsize=5,
+        loc="lower left",
+        handlelength=1.2,
+        handletextpad=0.4,
+        labelspacing=0.2,
+    )
     ax_c[0].set_title("(c) Bootstrap cross-spectrum $S_{xy}(f)$", fontsize=8, loc="left")
 
     # (post) Bootstrap coherence distributions after correction
